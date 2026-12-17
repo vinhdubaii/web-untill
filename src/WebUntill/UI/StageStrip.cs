@@ -62,7 +62,7 @@ public sealed class StageStrip
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Bottom,
             };
-            foreach (var window in shown) icons.Children.Add(Dock.Icon(window.Web, 24));
+            foreach (var window in shown) icons.Children.Add(Icons.Create(window.Web, 24));
             pile.Children.Add(icons);
 
             var button = Ui.Plain(pile, hover: Ui.Brush(30, 255, 255, 255));

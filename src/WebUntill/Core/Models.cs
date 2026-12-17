@@ -25,6 +25,12 @@ public sealed class WebApp
     /// <summary>Never suspend this app in the background (music, chat notifications).</summary>
     public bool KeepAwake { get; set; }
     public Bounds? LastBounds { get; set; }
+    /// <summary>Pixel size of the cached icon; small ones are fetched again.</summary>
+    public int IconSize { get; set; }
+    /// <summary>The icon has its own background and fills the Dock tile.</summary>
+    public bool IconFull { get; set; }
+    /// <summary>The user picked this icon, so never replace it.</summary>
+    public bool CustomIcon { get; set; }
 }
 
 public sealed class Settings
@@ -39,6 +45,10 @@ public sealed class Settings
     public bool StageManager { get; set; } = true;
     public bool DockAutoHide { get; set; } = true;
     public bool FullScreen { get; set; } = true;
+    /// <summary>Master switch for all motion.</summary>
+    public bool Effects { get; set; } = true;
+    public bool MagicLamp { get; set; } = true;
+    public bool Wobbly { get; set; } = true;
 
     public static Settings CreateDefault() => new()
     {

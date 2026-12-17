@@ -2,6 +2,7 @@ using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.Web.WebView2.Core;
 using Windows.Foundation;
@@ -34,7 +35,10 @@ public sealed partial class WebWindow : Grid
     private readonly TextBlock _title;
     private readonly Button _back;
     private readonly List<Grip> _grips = new();
+    private readonly Jelly _jelly;
     private bool _closed;
+    private bool _iconBusy;
+    private int _iconAttempts;
 
     public int Number { get; }
     public WebApp Web { get; }
@@ -44,6 +48,11 @@ public sealed partial class WebWindow : Grid
     public bool IsContentFullScreen { get; private set; }
     public DateTime? HiddenSince { get; set; }
     public BitmapImage? Thumbnail { get; private set; }
+    /// <summary>Full-size picture for Magic Lamp, kept only while minimized.</summary>
+    public WindowSnapshot? Snapshot { get; set; }
+    public bool IsClosing { get; set; }
+    /// <summary>Animations move the window through this transform, never through its layout.</summary>
+    public CompositeTransform Motion { get; } = new();
     public string Title => _title.Text;
     public CoreWebView2? Core => _closed ? null : _view.CoreWebView2;
 
@@ -54,6 +63,8 @@ public sealed partial class WebWindow : Grid
         Number = number;
         IsPopup = isPopup;
         Visibility = Visibility.Collapsed;
+        RenderTransform = Motion;
+        _jelly = new Jelly(Motion);
 
         var lights = new StackPanel
         {
@@ -162,7 +173,8 @@ public sealed partial class WebWindow : Grid
         core.WindowCloseRequested += (_, _) => _shell.Close(this);
         core.ContainsFullScreenElementChanged += (_, _) =>
             _shell.SetContentFullScreen(this, core.ContainsFullScreenElement);
-        core.FaviconChanged += (_, _) => SaveIcon(core);
+        core.NavigationCompleted += (_, _) => UpdateIcon(core);
+        core.FaviconChanged += (_, _) => UpdateIcon(core);
         core.ProcessFailed += (_, e) =>
         {
             Log.Write($"web process failed: {e.ProcessFailedKind}");
@@ -191,35 +203,46 @@ public sealed partial class WebWindow : Grid
         }
     }
 
-    private async void SaveIcon(CoreWebView2 core)
+    private async void UpdateIcon(CoreWebView2 core)
     {
+        // A few tries per window: a site may only declare its icon after signing in.
+        if (_closed || IsPopup || _iconBusy || _iconAttempts >= 3) return;
+        _iconBusy = true;
         try
         {
-            if (_closed || IsPopup || string.IsNullOrEmpty(core.FaviconUri)) return;
-            var path = AppPaths.Icon(Web.Id);
-            // A sign-in page on another host must not replace the site's own icon.
-            if (File.Exists(path) && !SameHost(core.Source, Web.Url)) return;
-            using var icon = await core.GetFaviconAsync(CoreWebView2FaviconImageFormat.Png);
-            if (icon is null || icon.Size == 0) return;
-            using var memory = new MemoryStream();
-            await icon.AsStreamForRead().CopyToAsync(memory);
-            Directory.CreateDirectory(AppPaths.Icons);
-            await File.WriteAllBytesAsync(path, memory.ToArray());
-            _shell.IconChanged();
+            _iconAttempts++;
+            if (await Icons.RefreshAsync(Web, core)) _shell.IconChanged();
         }
         catch (Exception ex)
         {
-            Log.Error("favicon", ex);
+            Log.Error("icon", ex);
+        }
+        finally
+        {
+            _iconBusy = false;
         }
     }
 
-    private static bool SameHost(string a, string b) =>
-        Uri.TryCreate(a, UriKind.Absolute, out var x) && Uri.TryCreate(b, UriKind.Absolute, out var y)
-        && x.Host == y.Host;
-
-    /// <summary>Snapshot for the Stage strip and Dock. Call while the window is still visible.</summary>
-    public async Task CaptureAsync()
+    public void RefreshIcon()
     {
+        _iconAttempts = 0;
+        if (Core is { } core) UpdateIcon(core);
+    }
+
+    /// <summary>Stops any motion and puts the window back where its layout says.</summary>
+    public void ResetMotion()
+    {
+        Animator.Cancel(this);
+        _jelly.Stop();
+        Motion.ScaleX = Motion.ScaleY = 1;
+        Motion.TranslateX = Motion.TranslateY = 0;
+        Opacity = 1;
+    }
+
+    /// <summary>Pictures for the Stage strip and Dock. Call while the window is still visible.</summary>
+    public async Task CaptureAsync(bool fullSize = false)
+    {
+        Snapshot = null;
         if (Core is not { } core) return;
         try
         {
@@ -227,14 +250,24 @@ public sealed partial class WebWindow : Grid
             var capture = core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Jpeg, stream).AsTask();
             if (await Task.WhenAny(capture, Task.Delay(800)) != capture) return;
             await capture;
+
+            var thumbnail = new BitmapImage { DecodePixelWidth = 360 };
             stream.Seek(0);
-            var image = new BitmapImage { DecodePixelWidth = 360 };
-            await image.SetSourceAsync(stream);
-            Thumbnail = image;
+            await thumbnail.SetSourceAsync(stream);
+            Thumbnail = thumbnail;
+
+            if (!fullSize) return;
+            var body = new BitmapImage();
+            var copy = stream.CloneStream();
+            copy.Seek(0);
+            await body.SetSourceAsync(copy);
+            var title = new RenderTargetBitmap();
+            await title.RenderAsync(_titleBar);
+            Snapshot = new WindowSnapshot(title, body, _titleRow.Height.Value);
         }
         catch (Exception ex)
         {
-            Log.Error("thumbnail", ex);
+            Log.Error("capture", ex);
         }
     }
 
@@ -278,6 +311,8 @@ public sealed partial class WebWindow : Grid
     {
         if (_closed) return;
         _closed = true;
+        ResetMotion();
+        Snapshot = null;
         _view.Close();
     }
 
@@ -329,6 +364,7 @@ public sealed partial class WebWindow : Grid
     private void MakeDraggable(FrameworkElement handle, Drag kind)
     {
         Point? start = null;
+        Point last = default;
         var origin = Bounds;
 
         handle.PointerPressed += (_, e) =>
@@ -337,7 +373,11 @@ public sealed partial class WebWindow : Grid
             var point = e.GetCurrentPoint(_shell.Surface);
             if (!point.Properties.IsLeftButtonPressed) return;
             origin = _shell.DisplayedBounds(this);
-            if (handle.CapturePointer(e.Pointer)) start = point.Position;
+            if (!handle.CapturePointer(e.Pointer)) return;
+            start = last = point.Position;
+            if (kind != Drag.Move || !_shell.Wobbly) return;
+            Animator.Cancel(this);
+            _jelly.Grab(point.Position.X - origin.X);
         };
         handle.PointerMoved += (_, e) =>
         {
@@ -346,11 +386,14 @@ public sealed partial class WebWindow : Grid
             var (dx, dy) = (now.X - from.X, now.Y - from.Y);
             if (dx == 0 && dy == 0) return;
             _shell.Move(this, Apply(kind, origin, dx, dy));
+            if (kind == Drag.Move && _shell.Wobbly) _jelly.Push(now.X - last.X, now.Y - last.Y);
+            last = now;
         };
         void End()
         {
             if (start is null) return;
             start = null;
+            _jelly.Release();
             _shell.MoveFinished(this);
         }
         handle.PointerReleased += (_, e) => { handle.ReleasePointerCapture(e.Pointer); End(); };

@@ -6,17 +6,58 @@ namespace WebUntill;
 
 public enum SettingsResult { Cancel, Save, Quit }
 
+/// <param name="IconFile">A picture the user chose, if any.</param>
+/// <param name="ResetIcon">Go back to the automatic icon.</param>
+public sealed record AppEdit(WebApp App, string? IconFile, bool ResetIcon);
+
 public static class Dialogs
 {
     /// <summary>Adds a site, or edits <paramref name="app"/> in place. Null when cancelled.</summary>
-    public static async Task<WebApp?> EditAppAsync(XamlRoot root, WebApp? app)
+    public static async Task<AppEdit?> EditAppAsync(XamlRoot root, WindowId window, WebApp? app)
     {
         var url = new TextBox { Header = "Địa chỉ web", PlaceholderText = "vd: youtube.com", Text = app?.Url ?? "" };
         var name = new TextBox { Header = "Tên (để trống sẽ tự đặt)", Text = app?.Name ?? "" };
         var awake = new CheckBox { Content = "Giữ chạy nền (nhạc, thông báo)", IsChecked = app?.KeepAwake ?? false };
         var error = new TextBlock { Text = "Địa chỉ chưa đúng.", Visibility = Visibility.Collapsed };
         var panel = new StackPanel { Spacing = 12, MinWidth = 360 };
-        foreach (var child in new UIElement[] { url, name, awake, error }) panel.Children.Add(child);
+        string? iconFile = null;
+        var resetIcon = false;
+        var iconNote = new TextBlock
+        {
+            Text = app?.CustomIcon == true ? "Đang dùng ảnh bạn chọn." : "Icon được lấy tự động.",
+            Opacity = 0.7,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        var choose = new Button { Content = "Chọn ảnh làm icon…" };
+        choose.Click += async (_, _) =>
+        {
+            try
+            {
+                var picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(window);
+                foreach (var type in new[] { ".png", ".jpg", ".jpeg", ".ico", ".webp", ".bmp" })
+                    picker.FileTypeFilter.Add(type);
+                var picked = await picker.PickSingleFileAsync();
+                if (picked is null) return;
+                (iconFile, resetIcon) = (picked.Path, false);
+                iconNote.Text = "Icon mới: " + Path.GetFileName(picked.Path);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("icon picker", ex);
+            }
+        };
+        var automatic = new Button { Content = "Lấy tự động" };
+        automatic.Click += (_, _) =>
+        {
+            (iconFile, resetIcon) = (null, true);
+            iconNote.Text = "Sẽ lấy lại icon tự động.";
+        };
+        var iconButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        iconButtons.Children.Add(choose);
+        iconButtons.Children.Add(automatic);
+
+        foreach (var child in new UIElement[] { url, name, awake, iconButtons, iconNote, error })
+            panel.Children.Add(child);
 
         var dialog = new ContentDialog
         {
@@ -41,7 +82,7 @@ public static class Dialogs
         app.Url = address;
         app.Name = string.IsNullOrWhiteSpace(name.Text) ? UrlInput.DefaultName(address) : name.Text.Trim();
         app.KeepAwake = awake.IsChecked == true;
-        return app;
+        return new AppEdit(app, iconFile, resetIcon);
     }
 
     public static async Task<SettingsResult> SettingsAsync(XamlRoot root, WindowId window, Settings settings,
@@ -51,6 +92,9 @@ public static class Dialogs
         var fullScreen = Switch("Toàn màn hình (F11)", settings.FullScreen);
         var stage = Switch("Stage Manager", settings.StageManager);
         var autoHide = Switch("Tự ẩn Dock", settings.DockAutoHide);
+        var effects = Switch("Hiệu ứng chuyển động", settings.Effects);
+        var lamp = Switch("Magic Lamp khi thu nhỏ", settings.MagicLamp);
+        var wobbly = Switch("Wobbly khi kéo cửa sổ", settings.Wobbly);
         var rotate = Number("Đổi hình nền mỗi (phút, 0 = tắt)", settings.WallpaperMinutes);
         var suspend = Number("Tạm ngưng web bị ẩn sau (phút, 0 = tắt)", settings.SuspendMinutes);
 
@@ -99,7 +143,7 @@ public static class Dialogs
         next.Click += (_, _) => nextWallpaper();
 
         var panel = new StackPanel { Spacing = 10, MinWidth = 420 };
-        foreach (var child in new UIElement[] { autostart, fullScreen, stage, autoHide, rotate, suspend, list, add, next })
+        foreach (var child in new UIElement[] { autostart, fullScreen, stage, autoHide, effects, lamp, wobbly, rotate, suspend, list, add, next })
             panel.Children.Add(child);
         panel.Children.Add(new TextBlock
         {
@@ -130,6 +174,9 @@ public static class Dialogs
         settings.FullScreen = fullScreen.IsOn;
         settings.StageManager = stage.IsOn;
         settings.DockAutoHide = autoHide.IsOn;
+        settings.Effects = effects.IsOn;
+        settings.MagicLamp = lamp.IsOn;
+        settings.Wobbly = wobbly.IsOn;
         settings.WallpaperMinutes = Whole(rotate, settings.WallpaperMinutes);
         settings.SuspendMinutes = Whole(suspend, settings.SuspendMinutes);
         settings.WallpaperFolders = folders;

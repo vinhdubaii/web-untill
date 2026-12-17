@@ -1,140 +1,315 @@
+using System.Diagnostics;
 using System.Numerics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Foundation;
 using Rectangle = Microsoft.UI.Xaml.Shapes.Rectangle;
 using Ellipse = Microsoft.UI.Xaml.Shapes.Ellipse;
 
 namespace WebUntill;
 
-/// <summary>Pinned sites, minimized windows and the system buttons.</summary>
+/// <summary>Pinned sites, minimized windows and the system buttons, with macOS-style magnification.</summary>
 public sealed class Dock
 {
     public const double ReservedHeight = 96;
-    private const double HiddenOffset = 180;
+    public const double MaxScale = 1.65;
+    private const double Radius = 135;
+    private const double IconSize = 46;
+    private const double HiddenOffset = 220;
+
+    private sealed class Item
+    {
+        public required string Key;
+        public required FrameworkElement Element;
+        public Border? Visual;
+        public Ellipse? Dot;
+        public StackPanel? Content;
+        public string Stamp = "";
+        public readonly CompositeTransform Zoom = new();
+        public readonly TranslateTransform Hop = new();
+        public double Scale = 1, Offset, TargetScale = 1, TargetOffset;
+    }
 
     private readonly IShell _shell;
+    private readonly Dictionary<string, Item> _known = new();
+    private List<Item> _shown = new();
     private readonly StackPanel _items = new()
     {
         Orientation = Orientation.Horizontal,
         Spacing = 8,
-        Padding = new Thickness(12, 14, 12, 4), // headroom for the hover magnification
+        Padding = new Thickness(12, 9, 12, 4),
     };
+    private readonly Border _background = new()
+    {
+        Background = Ui.Brush(215, 40, 40, 44),
+        BorderBrush = Ui.Brush(60, 255, 255, 255),
+        BorderThickness = new Thickness(1),
+        CornerRadius = new CornerRadius(20),
+    };
+    private readonly CompositeTransform _widen = new();
+    private readonly Stopwatch _clock = new();
+    private double _grewLeft, _grewRight, _targetLeft, _targetRight;
+    private bool _animating;
 
-    public Border Root { get; }
+    /// <summary>Shrinks the whole Dock when there are more icons than the screen can hold.</summary>
+    public Viewbox Root { get; }
+
+    public bool Magnify { get; set; } = true;
 
     public Dock(IShell shell)
     {
         _shell = shell;
-        Root = new Border
+        _background.RenderTransform = _widen;
+        var layers = new Grid();
+        layers.Children.Add(_background);
+        layers.Children.Add(_items);
+        Root = new Viewbox
         {
-            Child = new ScrollViewer
-            {
-                Content = _items,
-                HorizontalScrollMode = ScrollMode.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
-                VerticalScrollMode = ScrollMode.Disabled,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            },
-            Background = Ui.Brush(215, 40, 40, 44),
-            BorderBrush = Ui.Brush(60, 255, 255, 255),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(20),
+            Child = layers,
+            Stretch = Stretch.Uniform,
+            StretchDirection = StretchDirection.DownOnly,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Bottom,
             Margin = new Thickness(16, 0, 16, 8),
-            TranslationTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(180) },
+            TranslationTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(220) },
         };
+        Root.PointerMoved += OnPointerMoved;
+        Root.PointerExited += OnPointerExited;
+        Root.PointerCanceled += (_, _) => Relax();
     }
 
     public void SetHidden(bool hidden)
     {
         Root.Translation = new Vector3(0, hidden ? (float)HiddenOffset : 0, 0);
         Root.IsHitTestVisible = !hidden;
+        if (hidden) Relax();
     }
 
+    /// <summary>True when the point (relative to the Dock) is on it, counting magnified icons.</summary>
+    public bool Contains(Point p) =>
+        p.X > -40 && p.Y > -40 && p.X < Root.ActualWidth + 40 && p.Y < Root.ActualHeight;
+
+    // Items are reused between updates so that hover and bounce animations survive.
     public void Rebuild(IReadOnlyList<WebApp> apps, ISet<string> running,
         IReadOnlyList<WebWindow> minimized, bool stageManager)
     {
-        _items.Children.Clear();
+        var wanted = new List<Item>();
 
         foreach (var app in apps)
         {
-            var button = Entry(Icon(app, 46), app.Name, running.Contains(app.Id), () => _shell.Open(app));
-            var menu = new MenuFlyout();
-            menu.Items.Add(Ui.Item("Mở", () => _shell.Open(app)));
-            menu.Items.Add(Ui.Item("Mở thêm cửa sổ", () => _shell.OpenNew(app)));
-            menu.Items.Add(Ui.Item("Sửa…", () => _shell.EditApp(app)));
-            menu.Items.Add(Ui.Item("Chuyển sang trái", () => _shell.MoveApp(app, -1)));
-            menu.Items.Add(Ui.Item("Chuyển sang phải", () => _shell.MoveApp(app, 1)));
-            menu.Items.Add(new MenuFlyoutSeparator());
-            menu.Items.Add(Ui.Item("Xóa khỏi Dock", () => _shell.RemoveApp(app)));
-            Attach(button, menu);
-            _items.Children.Add(button);
+            var item = Get("app:" + app.Id, () => Entry("app:" + app.Id, () => _shell.Open(app), AppMenu(app)));
+            Update(item, app.Name, Icons.Stamp(app), () => Icons.Create(app, IconSize), running.Contains(app.Id));
+            wanted.Add(item);
         }
 
-        _items.Children.Add(Entry(Glyph("\uE710"), "Thêm web", false, _shell.AddApp));
+        var add = Get("add", () => Entry("add", _shell.AddApp));
+        Update(add, "Thêm web", "add", () => Glyph("\uE710"), false);
+        wanted.Add(add);
 
         if (minimized.Count > 0)
         {
-            _items.Children.Add(Separator());
+            wanted.Add(Get("sep:windows", () => Separator("sep:windows")));
             foreach (var window in minimized)
             {
-                var button = Entry(Preview(window), window.Title, false, () => _shell.Restore(window));
-                var menu = new MenuFlyout();
-                menu.Items.Add(Ui.Item("Mở lại", () => _shell.Restore(window)));
-                menu.Items.Add(Ui.Item("Đóng", () => _shell.Close(window)));
-                Attach(button, menu);
-                _items.Children.Add(button);
+                var key = "win:" + window.Number;
+                var item = Get(key, () => Entry(key, () => _shell.Restore(window), WindowMenu(window)));
+                var stamp = $"{window.Thumbnail?.GetHashCode()}|{Icons.Stamp(window.Web)}";
+                Update(item, window.Title, stamp, () => Preview(window), false);
+                wanted.Add(item);
             }
         }
 
-        _items.Children.Add(Separator());
-        _items.Children.Add(Entry(Glyph("\uE8A9"),
-            stageManager ? "Tắt Stage Manager" : "Bật Stage Manager", stageManager, _shell.ToggleStageManager));
-        _items.Children.Add(Entry(Glyph("\uE713"), "Cài đặt", false, _shell.ShowSettings));
+        wanted.Add(Get("sep:system", () => Separator("sep:system")));
+        var stage = Get("stage", () => Entry("stage", _shell.ToggleStageManager));
+        Update(stage, stageManager ? "Tắt Stage Manager" : "Bật Stage Manager", "stage",
+            () => Glyph("\uE8A9"), stageManager);
+        wanted.Add(stage);
+        var settings = Get("settings", () => Entry("settings", _shell.ShowSettings));
+        Update(settings, "Cài đặt", "settings", () => Glyph("\uE713"), false);
+        wanted.Add(settings);
+
+        foreach (var key in _known.Keys.Except(wanted.Select(i => i.Key)).ToList()) _known.Remove(key);
+        if (wanted.SequenceEqual(_shown)) return;
+        _shown = wanted;
+        _items.Children.Clear();
+        foreach (var item in wanted) _items.Children.Add(item.Element);
+        Relax();
     }
 
-    public static FrameworkElement Icon(WebApp app, double size)
+    /// <summary>Where an item sits, in the coordinates of <paramref name="relativeTo"/>.</summary>
+    public Bounds? BoundsOf(string key, UIElement relativeTo)
     {
-        var tile = new Border { Width = size, Height = size, CornerRadius = new CornerRadius(size * 0.23) };
-        var path = AppPaths.Icon(app.Id);
-        if (File.Exists(path))
+        if (!_known.TryGetValue(key, out var item)) return null;
+        Root.UpdateLayout();
+        if (item.Element.ActualWidth <= 0) return null;
+        var visual = (FrameworkElement?)item.Visual ?? item.Element;
+        var rect = visual.TransformToVisual(relativeTo)
+            .TransformBounds(new Rect(0, 0, visual.ActualWidth, visual.ActualHeight));
+        return new Bounds(rect.X, rect.Y, rect.Width, rect.Height);
+    }
+
+    public void Bounce(string key)
+    {
+        if (!_known.TryGetValue(key, out var item)) return;
+        _ = Animator.Run(item.Hop, 900, t => t,
+            t => item.Hop.Y = -20 * Math.Abs(Math.Sin(t * Math.PI * 3)) * (1 - t));
+    }
+
+    // ---- magnification ----
+
+    private void OnPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!Magnify || _shown.Count == 0) return;
+        var pointer = e.GetCurrentPoint(_items).Position.X;
+        var slots = _shown.Select(i =>
+            new DockMath.Slot(i.Element.ActualOffset.X, i.Element.ActualWidth, i.Content != null)).ToList();
+        var results = DockMath.Magnify(slots, pointer, MaxScale, Radius, out _targetLeft, out _targetRight);
+        for (var i = 0; i < _shown.Count; i++)
+            (_shown[i].TargetScale, _shown[i].TargetOffset) = (results[i].Scale, results[i].Offset);
+        Animate();
+    }
+
+    private void OnPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        // Exited also bubbles up from the icons while the pointer is still on the Dock.
+        if (!Contains(e.GetCurrentPoint(Root).Position)) Relax();
+    }
+
+    private void Relax()
+    {
+        foreach (var item in _shown) (item.TargetScale, item.TargetOffset) = (1, 0);
+        _targetLeft = _targetRight = 0;
+        Animate();
+    }
+
+    private void Animate()
+    {
+        if (_animating) return;
+        _animating = true;
+        _clock.Restart();
+        CompositionTarget.Rendering += OnFrame;
+    }
+
+    private void OnFrame(object? sender, object e)
+    {
+        // Frame-rate independent easing towards the targets.
+        var k = 1 - Math.Exp(-_clock.Elapsed.TotalSeconds * 20);
+        _clock.Restart();
+        var moving = false;
+        double Toward(double value, double target)
         {
-            tile.Background = Ui.Brush(255, 245, 245, 247);
-            tile.Child = new Image
-            {
-                Width = size * 0.68,
-                Height = size * 0.68,
-                Source = new BitmapImage { CreateOptions = BitmapCreateOptions.IgnoreImageCache, UriSource = new Uri(path) },
-            };
-            return tile;
+            if (Math.Abs(target - value) < 0.002) return target;
+            moving = true;
+            return value + (target - value) * k;
         }
-        var hue = app.Name.Sum(c => c) % 5;
-        tile.Background = hue switch
+
+        foreach (var item in _shown)
         {
-            0 => Ui.Brush(255, 10, 132, 255),
-            1 => Ui.Brush(255, 48, 160, 90),
-            2 => Ui.Brush(255, 191, 90, 242),
-            3 => Ui.Brush(255, 230, 120, 20),
-            _ => Ui.Brush(255, 220, 60, 80),
-        };
-        tile.Child = new TextBlock
+            item.Scale = Toward(item.Scale, item.TargetScale);
+            item.Offset = Toward(item.Offset, item.TargetOffset);
+            item.Zoom.ScaleX = item.Zoom.ScaleY = item.Scale;
+            item.Zoom.TranslateX = item.Offset;
+        }
+        _grewLeft = Toward(_grewLeft, _targetLeft);
+        _grewRight = Toward(_grewRight, _targetRight);
+        var width = _background.ActualWidth;
+        if (width > 0)
         {
-            Text = app.Name.Length == 0 ? "?" : app.Name[..1].ToUpperInvariant(),
-            FontSize = size * 0.48,
+            _widen.ScaleX = (width + _grewLeft + _grewRight) / width;
+            _widen.TranslateX = -_grewLeft;
+        }
+
+        if (moving) return;
+        _animating = false;
+        CompositionTarget.Rendering -= OnFrame;
+    }
+
+    // ---- items ----
+
+    private Item Get(string key, Func<Item> create) =>
+        _known.TryGetValue(key, out var item) ? item : _known[key] = create();
+
+    private static void Update(Item item, string tip, string stamp, Func<FrameworkElement> draw, bool dot)
+    {
+        ToolTipService.SetToolTip(item.Element, tip);
+        if (item.Stamp != stamp)
+        {
+            item.Stamp = stamp;
+            item.Visual!.Child = draw();
+        }
+        item.Dot!.Opacity = dot ? 1 : 0;
+    }
+
+    private Item Entry(string key, Action run, MenuFlyout? menu = null)
+    {
+        var visual = new Border { MinWidth = IconSize, Height = IconSize };
+        var dot = new Ellipse
+        {
+            Width = 4,
+            Height = 4,
+            Fill = Ui.Brush(230, 255, 255, 255),
             HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        var content = new StackPanel { Spacing = 3 };
+        content.Children.Add(visual);
+        content.Children.Add(dot);
+        var button = Ui.Plain(content);
+        button.Click += (_, _) => run();
+        if (menu != null)
+        {
+            // The Dock must not slide away underneath an open menu.
+            menu.Opened += (_, _) => _shell.HoldDock(true);
+            menu.Closed += (_, _) => _shell.HoldDock(false);
+            button.ContextFlyout = menu;
+        }
+        var item = new Item { Key = key, Element = button, Visual = visual, Dot = dot, Content = content };
+        content.RenderTransform = item.Hop;
+        button.RenderTransform = item.Zoom;
+        button.RenderTransformOrigin = new Point(0.5, 1); // grow upwards out of the Dock
+        return item;
+    }
+
+    private static Item Separator(string key)
+    {
+        var line = new Rectangle
+        {
+            Width = 1,
+            Height = 40,
+            Fill = Ui.Brush(70, 255, 255, 255),
             VerticalAlignment = VerticalAlignment.Center,
         };
-        return tile;
+        var item = new Item { Key = key, Element = line };
+        line.RenderTransform = item.Zoom;
+        return item;
+    }
+
+    private MenuFlyout AppMenu(WebApp app)
+    {
+        var menu = new MenuFlyout();
+        menu.Items.Add(Ui.Item("Mở", () => _shell.Open(app)));
+        menu.Items.Add(Ui.Item("Mở thêm cửa sổ", () => _shell.OpenNew(app)));
+        menu.Items.Add(Ui.Item("Sửa…", () => _shell.EditApp(app)));
+        menu.Items.Add(Ui.Item("Chuyển sang trái", () => _shell.MoveApp(app, -1)));
+        menu.Items.Add(Ui.Item("Chuyển sang phải", () => _shell.MoveApp(app, 1)));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(Ui.Item("Xóa khỏi Dock", () => _shell.RemoveApp(app)));
+        return menu;
+    }
+
+    private MenuFlyout WindowMenu(WebWindow window)
+    {
+        var menu = new MenuFlyout();
+        menu.Items.Add(Ui.Item("Mở lại", () => _shell.Restore(window)));
+        menu.Items.Add(Ui.Item("Đóng", () => _shell.Close(window)));
+        return menu;
     }
 
     private static FrameworkElement Glyph(string glyph) => new Border
     {
-        Width = 46,
-        Height = 46,
+        Width = IconSize,
+        Height = IconSize,
         CornerRadius = new CornerRadius(11),
         Background = Ui.Brush(40, 255, 255, 255),
         Child = new FontIcon { Glyph = glyph, FontSize = 20 },
@@ -142,7 +317,7 @@ public sealed class Dock
 
     private static FrameworkElement Preview(WebWindow window)
     {
-        var grid = new Grid { Width = 72, Height = 46 };
+        var grid = new Grid { Width = 72, Height = IconSize };
         grid.Children.Add(new Border
         {
             CornerRadius = new CornerRadius(6),
@@ -150,46 +325,10 @@ public sealed class Dock
                 ? new ImageBrush { ImageSource = shot, Stretch = Stretch.UniformToFill }
                 : Ui.Brush(255, 60, 60, 64),
         });
-        var icon = Icon(window.Web, 20);
+        var icon = Icons.Create(window.Web, 20);
         icon.HorizontalAlignment = HorizontalAlignment.Right;
         icon.VerticalAlignment = VerticalAlignment.Bottom;
         grid.Children.Add(icon);
         return grid;
-    }
-
-    private static FrameworkElement Separator() => new Rectangle
-    {
-        Width = 1,
-        Height = 40,
-        Fill = Ui.Brush(70, 255, 255, 255),
-        VerticalAlignment = VerticalAlignment.Center,
-    };
-
-    private static Button Entry(FrameworkElement visual, string tip, bool dot, Action run)
-    {
-        var stack = new StackPanel { Spacing = 3 };
-        stack.Children.Add(visual);
-        stack.Children.Add(new Ellipse
-        {
-            Width = 4,
-            Height = 4,
-            Fill = Ui.Brush(230, 255, 255, 255),
-            Opacity = dot ? 1 : 0,
-        });
-        var button = Ui.Plain(stack);
-        ToolTipService.SetToolTip(button, tip);
-        button.Click += (_, _) => run();
-        button.RenderTransformOrigin = new Point(0.5, 1);
-        button.PointerEntered += (_, _) => button.RenderTransform = new ScaleTransform { ScaleX = 1.22, ScaleY = 1.22 };
-        button.PointerExited += (_, _) => button.RenderTransform = null;
-        return button;
-    }
-
-    // The Dock must not slide away underneath an open menu.
-    private void Attach(Button button, MenuFlyout menu)
-    {
-        menu.Opened += (_, _) => _shell.HoldDock(true);
-        menu.Closed += (_, _) => _shell.HoldDock(false);
-        button.ContextFlyout = menu;
     }
 }

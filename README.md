@@ -26,6 +26,12 @@ File chưa ký số nên SmartScreen có thể cảnh báo ở lần mở đầu
 Phím tắt: `F11` toàn màn hình · `Ctrl+Alt+D` Dock · `Ctrl+Alt+S` Stage Manager ·
 `Ctrl+Alt+M` thu nhỏ · `Ctrl+Alt+W` đóng · `Ctrl+Alt+Q` thoát.
 
+**Hiệu ứng:** Dock phóng to theo chuột, Magic Lamp khi thu nhỏ, Wobbly bản nhẹ khi kéo cửa sổ.
+Tắt từng cái trong Cài đặt.
+
+**Icon:** lấy icon lớn do trang web khai báo; nếu không có thì hỏi Google Favicon (Google sẽ
+biết tên miền đó), cuối cùng là favicon của tab. Có thể tự chọn ảnh trong mục **Sửa…**.
+
 **Tự khởi động:** bật trong Cài đặt. App chạy sau khi bạn đăng nhập Windows.
 
 **Hình nền:** thêm thư mục trong Cài đặt, hoặc chép ảnh vào `Pictures\web-untill`.

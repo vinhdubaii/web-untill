@@ -67,5 +67,51 @@ File.WriteAllText(Path.Combine(dir, "settings.json"), "{broken");
 Check(store.Load().Apps.Count == 2 && File.Exists(Path.Combine(dir, "settings.json.bad")), "corrupt file kept");
 Directory.Delete(dir, true);
 
+// Dock magnification
+var slots = Enumerable.Range(0, 7).Select(i => new DockMath.Slot(i * 54, 46, i != 5)).ToList();
+var mid = slots[3].Left + 23;
+var mag = DockMath.Magnify(slots, mid, 1.6, 130, out var gl, out var gr);
+Check(Math.Abs(mag[3].Scale - 1.6) < 1e-9 && Math.Abs(mag[3].Offset) < 1e-9, "icon under pointer stays put");
+Check(mag[2].Scale > 1 && mag[2].Scale < 1.6 && mag[2].Offset < 0 && mag[4].Offset > 0, "neighbours spread");
+Check(mag[5].Scale == 1 && gl > 0 && gr > 0, "separator does not grow, dock widens");
+for (var i = 1; i < slots.Count; i++)
+{
+    var prevRight = slots[i - 1].Left + 23 + mag[i - 1].Offset + 23 * mag[i - 1].Scale;
+    var left = slots[i].Left + 23 + mag[i].Offset - 23 * mag[i].Scale;
+    Check(left >= prevRight + 7.99, "no overlap " + i);
+}
+
+// Magic Lamp
+var win = new Bounds(100, 50, 800, 600);
+var icon = new Bounds(900, 1000, 46, 46);
+Check(Genie.Slice(win, icon, 0, 0, 1) == win, "lamp starts as the window");
+var end = Genie.Slice(win, icon, 1, 0, 1);
+Check(Math.Abs(end.X - icon.X) < 1e-6 && Math.Abs(end.Y - icon.Y) < 1e-6
+      && Math.Abs(end.Width - 46) < 1e-6 && Math.Abs(end.Height - 46) < 1e-6, "lamp ends in the icon");
+var half = Enumerable.Range(0, 10).Select(i => Genie.Slice(win, icon, 0.5, i / 10.0, (i + 1) / 10.0)).ToList();
+Check(half.Zip(half.Skip(1)).All(p => p.Second.Width <= p.First.Width + 1e-6
+      && Math.Abs(p.First.Y + p.First.Height - p.Second.Y) < 1e-6), "lamp is a gapless funnel");
+
+// Wobble spring
+var spring = new Spring { Value = 6 };
+var overshot = false;
+for (var i = 0; i < 300; i++) { spring.Step(0, 1 / 60.0); overshot |= spring.Value < -0.5; }
+Check(overshot && spring.IsAtRest, "spring wobbles then rests");
+
+// Icons
+var (page, manifest) = IconSources.FromPage("""{"manifest":"https://a.com/m/site.json","links":[{"href":"https://a.com/f.ico","rel":"icon","sizes":""},{"href":"https://a.com/t.png","rel":"apple-touch-icon","sizes":""},{"href":"https://a.com/v.svg","rel":"icon","sizes":"any"},{"href":"data:image/png;base64,AA","rel":"icon","sizes":""}]}""");
+Check(manifest == "https://a.com/m/site.json" && page.Count == 2, "page icons");
+var fromManifest = IconSources.FromManifest("""{"icons":[{"src":"i.png","sizes":"192x192 512x512"},{"src":"m.png","purpose":"monochrome"}]}""", manifest!);
+var ranked = IconSources.Rank(page.Concat(fromManifest));
+Check(ranked.Count == 3 && ranked[0] == new IconSources.Candidate("https://a.com/m/i.png", 512)
+      && ranked[1].Size == 180, "ranking");
+Check(IconSources.FromPage("[1,2]").Icons.Count == 0 && IconSources.FromPage("nope").Icons.Count == 0
+      && IconSources.FromManifest("[]", manifest!).Count == 0, "bad input");
+Check(IconSources.Google("https://www.youtube.com/x") == "https://www.google.com/s2/favicons?domain=www.youtube.com&sz=128", "google url");
+Check(IconSources.Google("http://192.168.1.2/") is null && IconSources.Google("http://localhost:3000/") is null
+      && IconSources.Google("http://nas.local/") is null, "no google for private hosts");
+Check(IconSources.SameSite("https://www.youtube.com/a", "https://youtube.com/")
+      && !IconSources.SameSite("https://accounts.google.com/", "https://mail.google.com/"), "same site");
+
 Console.WriteLine(failures == 0 ? "All tests passed" : $"{failures} test(s) failed");
 return failures == 0 ? 0 : 1;

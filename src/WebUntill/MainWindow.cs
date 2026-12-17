@@ -16,6 +16,7 @@ public sealed partial class MainWindow : Window, IShell
 
     private readonly Grid _root = new() { RequestedTheme = ElementTheme.Dark };
     private readonly Canvas _desktop = new();
+    private readonly Canvas _effects = new() { IsHitTestVisible = false }; // Magic Lamp slices
     private readonly Wallpaper _wallpaper;
     private readonly StageStrip _strip;
     private readonly Dock _dock;
@@ -33,6 +34,8 @@ public sealed partial class MainWindow : Window, IShell
     private bool _closed;
 
     public UIElement Surface => _desktop;
+    public bool Wobbly => _settings.Effects && _settings.Wobbly;
+    private bool Lamp => _settings.Effects && _settings.MagicLamp;
 
     public MainWindow()
     {
@@ -41,7 +44,7 @@ public sealed partial class MainWindow : Window, IShell
         _model.Enabled = _settings.StageManager;
         _wallpaper = new Wallpaper(_settings);
         _strip = new StageStrip(this);
-        _dock = new Dock(this);
+        _dock = new Dock(this) { Magnify = _settings.Effects };
 
         var gradient = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
         gradient.GradientStops.Add(new GradientStop { Color = Ui.Brush(255, 28, 37, 65).Color, Offset = 0 });
@@ -69,13 +72,12 @@ public sealed partial class MainWindow : Window, IShell
         _dock.Root.PointerExited += (_, e) =>
         {
             // Exited also bubbles up from the icons while the pointer is still on the Dock.
-            var p = e.GetCurrentPoint(_dock.Root).Position;
-            if (p.X > 0 && p.Y > 0 && p.X < _dock.Root.ActualWidth && p.Y < _dock.Root.ActualHeight) return;
+            if (_dock.Contains(e.GetCurrentPoint(_dock.Root).Position)) return;
             _hideDock.Start();
         };
 
         foreach (var layer in new FrameworkElement[]
-                 { _wallpaper.Image, background, _desktop, _strip.Root, edge, _dock.Root })
+                 { _wallpaper.Image, background, _desktop, _strip.Root, _effects, edge, _dock.Root })
             _root.Children.Add(layer);
         Content = _root;
 
@@ -251,25 +253,138 @@ public sealed partial class MainWindow : Window, IShell
         try
         {
             if (_closed) return;
+            var existed = _windows.Keys.ToHashSet();
             var before = _model.Visible.ToList();
+            // Dock places of minimized windows, needed before they leave the Dock.
+            var docked = _model.Minimized
+                .ToDictionary(n => n, n => _dock.BoundsOf("win:" + n, _desktop));
             change();
+            var leaving = before.Where(n => !_model.IsVisible(n) && _windows.ContainsKey(n))
+                .Select(n => _windows[n]).ToList();
+
             // The screen still shows the old state here, so whatever is leaving can be captured.
-            foreach (var number in before.Where(n => !_model.IsVisible(n)))
-                if (_windows.TryGetValue(number, out var leaving))
-                    await leaving.CaptureAsync();
+            foreach (var window in leaving)
+            {
+                window.ResetMotion();
+                await window.CaptureAsync(Lamp && _model.IsMinimized(window.Number));
+            }
+            if (_settings.Effects) await LeaveAsync(leaving);
+
+            var entering = _model.Visible.Where(n => !before.Contains(n) && _windows.ContainsKey(n))
+                .Select(n => _windows[n]).ToList();
+            foreach (var window in entering)
+            {
+                window.ResetMotion();
+                if (_settings.Effects) window.Opacity = 0; // no flash before the animation starts
+            }
             Render();
+            foreach (var window in leaving) window.ResetMotion();
+
+            foreach (var window in entering)
+            {
+                var from = docked.GetValueOrDefault(window.Number);
+                if (!_settings.Effects) continue;
+                if (from is { } slot && Lamp && window.Snapshot is { } picture)
+                    await RestoreWithLampAsync(window, picture, slot);
+                else if (from is null && existed.Contains(window.Number))
+                    _ = SlideInAsync(window);
+                else
+                    _ = PopOutAsync(window, from ?? _dock.BoundsOf("app:" + window.Web.Id, _desktop));
+            }
+            foreach (var window in entering) window.Snapshot = null;
+
             if (!_dialogOpen && _model.Focused is int focused && !before.Contains(focused)
-                && _windows.TryGetValue(focused, out var window))
-                window.FocusPage();
+                && _windows.TryGetValue(focused, out var active))
+                active.FocusPage();
         }
         catch (Exception ex)
         {
             Log.Error("window change", ex);
+            foreach (var window in _windows.Values) window.ResetMotion();
+            Render();
         }
         finally
         {
             _gate.Release();
         }
+    }
+
+    // ---- animations ----
+
+    private async Task LeaveAsync(IReadOnlyList<WebWindow> leaving)
+    {
+        var poured = leaving.Where(w => Lamp && w.Snapshot != null && _model.IsMinimized(w.Number)).ToList();
+        if (poured.Count > 0)
+        {
+            RefreshDock(); // the minimized item has to exist before we can aim at it
+            HoldDock(true);
+            ShowDock();
+            try
+            {
+                foreach (var window in poured)
+                {
+                    if (_dock.BoundsOf("win:" + window.Number, _desktop) is not { } slot) continue;
+                    await MagicLamp.RunAsync(_effects, window.Snapshot!, DisplayedBounds(window), slot,
+                        restoring: false, () => window.Visibility = Visibility.Collapsed);
+                }
+            }
+            finally
+            {
+                HoldDock(false);
+            }
+        }
+        await Task.WhenAll(leaving.Except(poured).Select(window =>
+        {
+            var minimized = _model.IsMinimized(window.Number);
+            return Animator.Run(window, 170, Ease.Smooth, t =>
+            {
+                window.Opacity = 1 - t;
+                window.Motion.ScaleX = window.Motion.ScaleY = 1 - 0.12 * t;
+                if (minimized) window.Motion.TranslateY = window.Height * 0.5 * t;
+                else window.Motion.TranslateX = -90 * t; // towards the Stage strip
+            });
+        }));
+    }
+
+    private async Task RestoreWithLampAsync(WebWindow window, WindowSnapshot picture, Bounds slot)
+    {
+        try
+        {
+            await MagicLamp.RunAsync(_effects, picture, DisplayedBounds(window), slot,
+                restoring: true, () => window.Opacity = 1);
+        }
+        finally
+        {
+            window.Opacity = 1;
+        }
+    }
+
+    private Task SlideInAsync(WebWindow window) => Animator.Run(window, 240, Ease.OutCubic, t =>
+    {
+        window.Opacity = t;
+        window.Motion.ScaleX = window.Motion.ScaleY = 0.9 + 0.1 * t;
+        window.Motion.TranslateX = -120 * (1 - t);
+    });
+
+    // A new window grows out of its Dock icon.
+    private Task PopOutAsync(WebWindow window, Bounds? icon)
+    {
+        var target = DisplayedBounds(window);
+        var scale = 0.85;
+        var (dx, dy) = (target.Width * (1 - scale) / 2, target.Height * (1 - scale) / 2);
+        if (icon is { } from)
+        {
+            scale = Math.Max(0.08, from.Width / Math.Max(1, target.Width));
+            dx = from.X + from.Width / 2 - (target.X + target.Width * scale / 2);
+            dy = from.Y + from.Height / 2 - (target.Y + target.Height * scale / 2);
+        }
+        return Animator.Run(window, 320, Ease.OutBack, t =>
+        {
+            window.Opacity = Math.Clamp(t * 1.8, 0, 1);
+            window.Motion.ScaleX = window.Motion.ScaleY = Ease.Lerp(scale, 1, t);
+            window.Motion.TranslateX = dx * (1 - t);
+            window.Motion.TranslateY = dy * (1 - t);
+        });
     }
 
     private Bounds InitialBounds(WebApp app)
@@ -299,16 +414,22 @@ public sealed partial class MainWindow : Window, IShell
 
     public Task<WebWindow?> OpenPopupAsync(WebWindow opener) => CreateWindowAsync(opener.Web, opener);
 
+    private async Task LaunchAsync(WebApp app)
+    {
+        if (_settings.Effects) _dock.Bounce("app:" + app.Id);
+        await CreateWindowAsync(app, null);
+    }
+
     public async void Open(WebApp app)
     {
         var existing = _windows.Values
             .Where(w => w.Web.Id == app.Id && !w.IsPopup)
             .MaxBy(w => _model.ZIndex(w.Number));
-        if (existing is null) await CreateWindowAsync(app, null);
+        if (existing is null) await LaunchAsync(app);
         else await ChangeAsync(() => _model.Focus(existing.Number));
     }
 
-    public async void OpenNew(WebApp app) => await CreateWindowAsync(app, null);
+    public async void OpenNew(WebApp app) => await LaunchAsync(app);
 
     public void Focus(WebWindow window)
     {
@@ -330,7 +451,24 @@ public sealed partial class MainWindow : Window, IShell
         _desktop.Children.Remove(window);
     }
 
-    public async void Close(WebWindow window) => await ChangeAsync(() => Destroy(window));
+    public async void Close(WebWindow window)
+    {
+        if (window.IsClosing) return;
+        window.IsClosing = true;
+        if (_settings.Effects && _model.IsVisible(window.Number))
+        {
+            window.ResetMotion();
+            var (width, height) = (window.Width, window.Height);
+            await Animator.Run(window, 160, Ease.Smooth, t =>
+            {
+                window.Opacity = 1 - t;
+                window.Motion.ScaleX = window.Motion.ScaleY = 1 - 0.1 * t;
+                window.Motion.TranslateX = width * 0.05 * t;
+                window.Motion.TranslateY = height * 0.05 * t;
+            });
+        }
+        await ChangeAsync(() => Destroy(window));
+    }
 
     public async void Minimize(WebWindow window) => await ChangeAsync(() =>
     {
@@ -342,8 +480,20 @@ public sealed partial class MainWindow : Window, IShell
 
     public void ToggleZoom(WebWindow window)
     {
+        window.ResetMotion();
+        var old = DisplayedBounds(window);
         window.IsZoomed = !window.IsZoomed;
         Place(window);
+        if (!_settings.Effects) return;
+        // Lay out once at the new size, then animate from the old rectangle with a transform.
+        var now = DisplayedBounds(window);
+        _ = Animator.Run(window, 260, Ease.OutCubic, t =>
+        {
+            window.Motion.ScaleX = Ease.Lerp(old.Width / Math.Max(1, now.Width), 1, t);
+            window.Motion.ScaleY = Ease.Lerp(old.Height / Math.Max(1, now.Height), 1, t);
+            window.Motion.TranslateX = (old.X - now.X) * (1 - t);
+            window.Motion.TranslateY = (old.Y - now.Y) * (1 - t);
+        });
     }
 
     public bool CanDetach(WebWindow window) =>
@@ -366,6 +516,7 @@ public sealed partial class MainWindow : Window, IShell
 
     public void SetContentFullScreen(WebWindow window, bool on)
     {
+        window.ResetMotion();
         window.SetContentFullScreen(on);
         if (on) Focus(window);
         Render();
@@ -397,7 +548,11 @@ public sealed partial class MainWindow : Window, IShell
 
     // ---- pinned sites and settings ----
 
-    public void IconChanged() => RefreshDock();
+    public void IconChanged()
+    {
+        Save(); // the icon's size and style are stored with the site
+        Render();
+    }
 
     private async Task DialogAsync(Func<Task> show)
     {
@@ -421,28 +576,34 @@ public sealed partial class MainWindow : Window, IShell
 
     public async void AddApp()
     {
-        WebApp? added = null;
-        await DialogAsync(async () => added = await Dialogs.EditAppAsync(_root.XamlRoot, null));
-        if (added is null) return;
-        _settings.Apps.Add(added);
+        AppEdit? edit = null;
+        await DialogAsync(async () => edit = await Dialogs.EditAppAsync(_root.XamlRoot, AppWindow.Id, null));
+        if (edit is null) return;
+        if (edit.IconFile != null) await Icons.SetCustomAsync(edit.App, edit.IconFile);
+        _settings.Apps.Add(edit.App);
         Save();
-        Open(added);
+        Open(edit.App);
     }
 
-    public async void EditApp(WebApp app) => await DialogAsync(async () =>
+    public async void EditApp(WebApp app)
     {
         var oldUrl = app.Url;
-        if (await Dialogs.EditAppAsync(_root.XamlRoot, app) is null) return;
-        if (oldUrl != app.Url)
+        AppEdit? edit = null;
+        await DialogAsync(async () => edit = await Dialogs.EditAppAsync(_root.XamlRoot, AppWindow.Id, app));
+        if (edit is null) return;
+
+        var moved = oldUrl != app.Url;
+        var refetch = edit.ResetIcon || (moved && !app.CustomIcon);
+        if (refetch) Icons.Reset(app);
+        if (edit.IconFile != null) await Icons.SetCustomAsync(app, edit.IconFile);
+        foreach (var window in _windows.Values.Where(w => w.Web == app && !w.IsPopup))
         {
-            try { File.Delete(AppPaths.Icon(app.Id)); }
-            catch (IOException ex) { Log.Error("icon", ex); }
-            foreach (var window in _windows.Values.Where(w => w.Web == app && !w.IsPopup))
-                window.Core?.Navigate(app.Url);
+            if (moved) window.Core?.Navigate(app.Url); // the icon is fetched when the page loads
+            if (refetch && !moved) window.RefreshIcon();
         }
         Save();
         RefreshDock();
-    });
+    }
 
     public async void RemoveApp(WebApp app)
     {
@@ -476,6 +637,7 @@ public sealed partial class MainWindow : Window, IShell
         if (result != SettingsResult.Save) return;
         Save();
         ApplyScreenMode();
+        _dock.Magnify = _settings.Effects;
         await ChangeAsync(() => _model.Enabled = _settings.StageManager);
         await _wallpaper.ReloadAsync();
     }

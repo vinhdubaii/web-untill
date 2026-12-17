@@ -9,6 +9,7 @@ namespace WebUntill;
 public interface IShell
 {
     UIElement Surface { get; }
+    bool Wobbly { get; }
     Bounds DisplayedBounds(WebWindow window);
     void Focus(WebWindow window);
     void Close(WebWindow window);
