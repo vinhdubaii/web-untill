@@ -15,8 +15,6 @@ public sealed record ReleaseInfo(string Tag, string Notes, string PageUrl, strin
 public static class Updater
 {
     private const string Repo = "vinhdubaii/web-untill";
-    private static readonly HttpClient Http = Create();
-
     /// <summary>The release this copy was built from; "dev" or 0.0.0 for local builds.</summary>
     public static string CurrentVersion { get; } =
         System.Reflection.CustomAttributeExtensions
@@ -26,10 +24,15 @@ public static class Updater
     /// <summary>Local builds have no release number and must not offer to replace themselves.</summary>
     public static bool IsRelease => ReleaseVersion.Parse(CurrentVersion) is { Major: > 0 };
 
+    // Declared after CurrentVersion: static fields are initialized in textual order.
+    private static readonly HttpClient Http = Create();
+
     private static HttpClient Create()
     {
         var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
-        http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("web-untill", CurrentVersion));
+        // A version string with odd characters must not break every update check.
+        if (!http.DefaultRequestHeaders.UserAgent.TryParseAdd("web-untill/" + CurrentVersion))
+            http.DefaultRequestHeaders.UserAgent.TryParseAdd("web-untill");
         http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         return http;
     }

@@ -560,7 +560,7 @@ public sealed partial class MainWindow : Window, IShell
     // The Dock reserving (or giving back) screen space moves maximized windows: let them glide there.
     private Dictionary<WebWindow, Bounds> VisibleBounds() => _windows.Values
         .Where(w => _model.IsVisible(w.Number))
-        .ToDictionary(w => w, DisplayedBounds);
+        .ToDictionary(w => w, w => DisplayedBounds(w));
 
     private void Reflow(Action change)
     {

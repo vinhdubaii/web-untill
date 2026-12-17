@@ -223,7 +223,10 @@ public sealed class Dock
 
         // Who sits where in the tree now, including items that are still closing.
         var byElement = _shown.Concat(_exiting).Distinct().ToDictionary(i => i.Element);
-        var oldOrder = _items.Children.Select(c => byElement.GetValueOrDefault(c)).OfType<Item>().ToList();
+        var oldOrder = new List<Item>();
+        foreach (var child in _items.Children)
+            if (child is FrameworkElement element && byElement.TryGetValue(element, out var known))
+                oldOrder.Add(known);
         var order = new List<Item>(wanted);
         if (animate)
         {
