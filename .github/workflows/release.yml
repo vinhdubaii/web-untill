@@ -1,0 +1,86 @@
+name: Build and release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  pull_request: # builds only, never releases
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# One at a time, so two pushes never get the same build number.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the build number comes from the tags
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Test core logic
+        run: dotnet run --project tests/Core.Tests -c Release
+
+      - name: Next version
+        id: version
+        shell: bash
+        run: bash scripts/next-version.sh | tee -a "$GITHUB_OUTPUT"
+
+      - name: Publish
+        shell: bash
+        run: >
+          dotnet publish src/WebUntill/WebUntill.csproj -c Release -r win-x64 -o out
+          -p:Platform=x64
+          -p:Version=${{ steps.version.outputs.version }}
+          -p:InformationalVersion=${{ steps.version.outputs.tag }}
+
+      - name: Check output
+        shell: bash
+        run: test -f out/web-untill.exe && ls out/*.pri
+
+      # Warns only, until it has proved reliable on the hosted runner.
+      - name: Smoke test
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $app = Start-Process -FilePath out/web-untill.exe -PassThru
+          Start-Sleep -Seconds 20
+          $log = Join-Path $env:LOCALAPPDATA 'web-untill/app.log'
+          if (Test-Path $log) { Get-Content $log }
+          if ($app.HasExited) {
+            Write-Host "::warning::web-untill exited during the smoke test (code $($app.ExitCode))"
+            exit 1
+          }
+          Stop-Process -Id $app.Id -Force
+          Start-Sleep -Seconds 3
+
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path out/* -DestinationPath web-untill-${{ steps.version.outputs.tag }}-x64.zip
+
+      - name: Upload build (pull requests)
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-untill-x64
+          path: out/
+
+      - name: Release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: >
+          gh release create "$TAG" "web-untill-$TAG-x64.zip"
+          --target "$GITHUB_SHA" --title "web-untill $TAG" --generate-notes
