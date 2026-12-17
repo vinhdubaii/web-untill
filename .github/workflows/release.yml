@@ -64,16 +64,39 @@ jobs:
           Stop-Process -Id $app.Id -Force
           Start-Sleep -Seconds 3
 
-      - name: Zip
+      # Packs out/ into dist/web-untill-<tag>-setup.exe, plus the SHA-256 the in-app updater checks.
+      # Inno Setup is pinned, so a new release of it cannot change or break this build by itself.
+      - name: Build installer
         shell: pwsh
-        run: Compress-Archive -Path out/* -DestinationPath web-untill-${{ steps.version.outputs.tag }}-x64.zip
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          INNO_URL: https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe
+          INNO_SHA256: a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $download = Join-Path $env:RUNNER_TEMP 'innosetup.exe'
+          Invoke-WebRequest $env:INNO_URL -OutFile $download
+          if ((Get-FileHash $download -Algorithm SHA256).Hash -ne $env:INNO_SHA256) {
+            throw 'The Inno Setup download does not match the pinned SHA-256'
+          }
+          $inno = Join-Path $env:RUNNER_TEMP 'InnoSetup6'
+          $setup = Start-Process $download -Wait -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$inno"
+          if ($setup.ExitCode -ne 0) { throw "Installing Inno Setup failed ($($setup.ExitCode))" }
+
+          & "$inno\ISCC.exe" "/DAppTag=$env:TAG" "/DAppVersion=$env:VERSION" "/DSourceDir=$PWD\out" installer\web-untill.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
+
+          $name = "web-untill-$env:TAG-setup.exe"
+          $hash = (Get-FileHash "dist\$name" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name" | Set-Content "dist\$name.sha256"
 
       - name: Upload build (pull requests)
         if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@v7
         with:
-          name: web-untill-x64
-          path: out/
+          name: web-untill-setup
+          path: dist/
 
       - name: Release
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -82,5 +105,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
         run: >
-          gh release create "$TAG" "web-untill-$TAG-x64.zip"
-          --target "$GITHUB_SHA" --title "web-untill $TAG" --generate-notes
+          gh release create "$TAG"
+          "dist/web-untill-$TAG-setup.exe" "dist/web-untill-$TAG-setup.exe.sha256"
+          --target "$GITHUB_SHA" --title "web-untill $TAG" --generate-notes --latest
