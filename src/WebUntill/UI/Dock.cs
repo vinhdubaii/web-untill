@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Numerics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -17,7 +16,7 @@ public sealed class Dock
     public const double MaxScale = 1.65;
     private const double Radius = 135;
     private const double IconSize = 46;
-    private const double HiddenOffset = 220;
+    private const double Gap = 4; // each item keeps this much on both sides, so the gap closes with the item
 
     private sealed class Item
     {
@@ -29,19 +28,25 @@ public sealed class Dock
         public string Stamp = "";
         public readonly CompositeTransform Zoom = new();
         public double Scale = 1, Offset, TargetScale = 1, TargetOffset;
+        // Growing in and shrinking out: 1 is a normal item, 0 takes no room at all.
+        public double Presence = 1, PresenceFrom = 1, PresenceTo = 1, PresenceStart, PresenceSeconds;
+        public double Natural; // width at Presence 1, needed while it is smaller
+        public double Shift;   // eases to 0 after the layout moved this item (FLIP)
+        public bool Hidden;    // its slot is kept free for a window that is flying in
+        public bool Exiting, Rise;
     }
 
     private readonly IShell _shell;
     private readonly Dictionary<string, Item> _known = new();
     private List<Item> _shown = new();
+    private readonly List<Item> _exiting = new(); // gone from the Dock, still closing their gap
     // Windows flying into or out of their slot: it stays open, but empty, until they land.
     private readonly HashSet<WebWindow> _reserved = new();
     private List<WebWindow> _windows = new(); // the window slots as last shown
     private readonly StackPanel _items = new()
     {
         Orientation = Orientation.Horizontal,
-        Spacing = 8,
-        Padding = new Thickness(12, 9, 12, 4),
+        Padding = new Thickness(12 - Gap, 9, 12 - Gap, 4),
     };
     private readonly Border _background = new()
     {
@@ -51,9 +56,15 @@ public sealed class Dock
         CornerRadius = new CornerRadius(20),
     };
     private readonly CompositeTransform _widen = new();
+    private readonly CompositeTransform _slide = new(); // sliding in and out of the screen edge
+    private readonly Grid _layers = new();
     private readonly Stopwatch _clock = new();
+    private readonly Stopwatch _time = Stopwatch.StartNew();
     private double _grewLeft, _grewRight, _targetLeft, _targetRight;
+    private double _flipLeft, _flipRight; // the bar still stretching after its items changed
+    private double _reveal = 1, _revealFrom = 1, _revealTo = 1, _revealStart, _revealSeconds;
     private bool _animating;
+    private bool _primed; // the first build just appears; later changes animate
     // Exit events are not enough: the last one can come while the pointer is still close to the Dock,
     // and then nothing else arrives. So while it is hovered, look at where the mouse really is.
     private readonly DispatcherTimer _watch = new() { Interval = TimeSpan.FromMilliseconds(50) };
@@ -65,6 +76,9 @@ public sealed class Dock
     public Viewbox Root { get; }
 
     public bool Magnify { get; set; } = true;
+
+    /// <summary>Slide, stretch and grow instead of jumping (the "motion effects" setting).</summary>
+    public bool Animated { get; set; } = true;
 
     /// <param name="mouse">Where the mouse is in XAML root coordinates.</param>
     public Dock(IShell shell, Func<Point?> mouse)
@@ -78,18 +92,17 @@ public sealed class Dock
             PointerLeft?.Invoke();
         };
         _background.RenderTransform = _widen;
-        var layers = new Grid();
-        layers.Children.Add(_background);
-        layers.Children.Add(_items);
+        _layers.Children.Add(_background);
+        _layers.Children.Add(_items);
         Root = new Viewbox
         {
-            Child = layers,
+            Child = _layers,
             Stretch = Stretch.Uniform,
             StretchDirection = StretchDirection.DownOnly,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Bottom,
             Margin = new Thickness(16, 0, 16, 8),
-            TranslationTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(220) },
+            RenderTransform = _slide,
         };
         Root.PointerEntered += (_, _) => _watch.Start();
         Root.PointerMoved += OnPointerMoved;
@@ -98,11 +111,32 @@ public sealed class Dock
 
     public void SetHidden(bool hidden)
     {
-        Root.Translation = new Vector3(0, hidden ? (float)HiddenOffset : 0, 0);
         Root.IsHitTestVisible = !hidden;
-        if (!hidden) return;
-        _watch.Stop();
-        Relax();
+        if (hidden)
+        {
+            _watch.Stop();
+            Relax();
+        }
+        var target = hidden ? 0.0 : 1.0;
+        if (target == _revealTo) return;
+        _revealTo = target;
+        if (!Animated)
+        {
+            _reveal = _revealFrom = target;
+            ApplyReveal();
+            return;
+        }
+        // From wherever it is now, so turning around mid-slide never jumps.
+        _revealFrom = _reveal;
+        _revealStart = _time.Elapsed.TotalSeconds;
+        _revealSeconds = Math.Max(0.05, DockMotion.SlideSeconds(_reveal, target));
+        StartFrames();
+    }
+
+    private void ApplyReveal()
+    {
+        _slide.TranslateY = (1 - _reveal) * (Root.ActualHeight + Root.Margin.Bottom + 28);
+        Root.Opacity = Math.Clamp(_reveal * 2.5, 0, 1);
     }
 
     public void Reserve(WebWindow window) => _reserved.Add(window);
@@ -144,8 +178,9 @@ public sealed class Dock
                 var stamp = $"{window.Thumbnail?.GetHashCode()}|{Icons.Stamp(window.Web)}";
                 Update(item, window.Title, stamp, () => Preview(window), false);
                 var reserved = _reserved.Contains(window);
-                item.Element.Opacity = reserved ? 0 : 1;
+                item.Hidden = reserved;
                 item.Element.IsHitTestVisible = !reserved;
+                ApplyPresence(item);
                 wanted.Add(item);
             }
         }
@@ -161,10 +196,149 @@ public sealed class Dock
 
         foreach (var key in _known.Keys.Except(wanted.Select(i => i.Key)).ToList()) _known.Remove(key);
         if (wanted.SequenceEqual(_shown)) return;
-        _shown = wanted;
-        _items.Children.Clear();
-        foreach (var item in wanted) _items.Children.Add(item.Element);
+        Transition(wanted);
         Relax();
+    }
+
+    // ---- changes: items grow in and shrink out, the bar stretches, the others slide over ----
+
+    private readonly record struct DockFrame(double Left, double Scale, double Width, Dictionary<Item, double> Offsets);
+
+    // Where the Dock stands on screen. Viewbox centres it, so the whole bar moves when its width changes.
+    private DockFrame? Capture()
+    {
+        if (Root.XamlRoot is null || _layers.ActualWidth <= 0) return null;
+        var left = Root.TransformToVisual(null).TransformPoint(new Point(0, 0)).X;
+        var scale = Root.ActualWidth > 0 ? Root.ActualWidth / _layers.ActualWidth : 1;
+        var offsets = _shown.Concat(_exiting).Distinct().ToDictionary(i => i, i => (double)i.Element.ActualOffset.X);
+        return new DockFrame(left, scale, _layers.ActualWidth, offsets);
+    }
+
+    private void Transition(List<Item> wanted)
+    {
+        var animate = Animated && _primed && Root.XamlRoot is not null;
+        var before = animate ? Capture() : null;
+        var added = wanted.Where(i => !_shown.Contains(i)).ToList();
+        var removed = _shown.Where(i => !wanted.Contains(i)).ToList();
+
+        // Who sits where in the tree now, including items that are still closing.
+        var byElement = _shown.Concat(_exiting).Distinct().ToDictionary(i => i.Element);
+        var oldOrder = _items.Children.Select(c => byElement.GetValueOrDefault(c)).OfType<Item>().ToList();
+        var order = new List<Item>(wanted);
+        if (animate)
+        {
+            // Leaving items keep their place until they have shrunk away.
+            foreach (var gone in oldOrder.Where(i => !wanted.Contains(i)))
+            {
+                var prev = oldOrder.Take(oldOrder.IndexOf(gone)).LastOrDefault(order.Contains);
+                order.Insert(prev is null ? 0 : order.IndexOf(prev) + 1, gone);
+            }
+        }
+        else
+        {
+            foreach (var item in _exiting.Concat(removed)) item.Presence = item.PresenceTo = 0;
+            _exiting.Clear();
+        }
+
+        for (var i = 0; i < order.Count; i++)
+        {
+            var element = order[i].Element;
+            if (i < _items.Children.Count && ReferenceEquals(_items.Children[i], element)) continue;
+            _items.Children.Remove(element);
+            _items.Children.Insert(i, element);
+        }
+        while (_items.Children.Count > order.Count) _items.Children.RemoveAt(order.Count);
+
+        foreach (var item in removed)
+        {
+            item.TargetScale = 1;
+            item.TargetOffset = 0;
+            if (!animate) continue;
+            if (item.Presence >= 1) item.Natural = item.Element.ActualWidth;
+            item.Exiting = true;
+            item.Element.IsHitTestVisible = false;
+            _exiting.Add(item);
+            StartPresence(item, 0, DockMotion.ItemOutSeconds);
+        }
+
+        var fresh = new List<Item>();
+        foreach (var item in added)
+        {
+            var wasLeaving = _exiting.Remove(item);
+            item.Exiting = false;
+            item.Element.IsHitTestVisible = !item.Hidden;
+            if (!animate || item.Hidden)
+            {
+                // A slot held for a window flying in must be open right away: the lamp aims at it.
+                item.Presence = item.PresenceTo = 1;
+                ApplyPresence(item);
+            }
+            else if (wasLeaving) StartPresence(item, 1, DockMotion.ItemInSeconds);
+            else fresh.Add(item);
+        }
+
+        if (fresh.Count > 0)
+        {
+            // Their natural width is only known once they have been laid out.
+            _items.UpdateLayout();
+            foreach (var item in fresh)
+            {
+                item.Natural = item.Element.ActualWidth;
+                item.Presence = 0;
+                ApplyPresence(item);
+                StartPresence(item, 1, DockMotion.ItemInSeconds);
+            }
+        }
+
+        _shown = wanted;
+        _primed = true;
+        if (!animate || before is not { } old) return;
+
+        // Whatever the change moved without growing (a swap, a slot opened for a window) starts from where it was.
+        _items.UpdateLayout();
+        if (Capture() is not { } now) return;
+        foreach (var item in _shown)
+            if (old.Offsets.TryGetValue(item, out var was))
+                item.Shift += (old.Left + old.Scale * was - (now.Left + now.Scale * item.Element.ActualOffset.X)) / now.Scale;
+
+        var oldLeft = old.Left - old.Scale * _flipLeft;
+        var oldRight = old.Left + old.Scale * (old.Width + _flipRight);
+        _flipLeft = Math.Clamp((now.Left - oldLeft) / now.Scale, -2000, 2000);
+        _flipRight = Math.Clamp((oldRight - now.Left) / now.Scale - now.Width, -2000, 2000);
+        StartFrames();
+    }
+
+    private void StartPresence(Item item, double to, double seconds)
+    {
+        item.PresenceFrom = item.Presence;
+        item.PresenceTo = to;
+        item.PresenceStart = _time.Elapsed.TotalSeconds;
+        item.PresenceSeconds = Math.Max(0.05, seconds * Math.Abs(to - item.Presence));
+        StartFrames();
+    }
+
+    private static void ApplyPresence(Item item)
+    {
+        var element = item.Element;
+        var p = Math.Clamp(item.Presence, 0, 1);
+        if (p >= 1)
+        {
+            element.ClearValue(FrameworkElement.WidthProperty);
+            element.Margin = new Thickness(Gap, 0, Gap, 0);
+            if (item.Rise)
+            {
+                item.Zoom.TranslateY = 0;
+                item.Rise = false;
+            }
+        }
+        else
+        {
+            element.Width = item.Natural * p;
+            element.Margin = new Thickness(Gap * p, 0, Gap * p, 0);
+            item.Zoom.TranslateY = (1 - p) * 14; // rises out of, and sinks back into, the bar
+            item.Rise = true;
+        }
+        element.Opacity = item.Hidden ? 0 : p * p;
     }
 
     /// <summary>Where an item sits, in the coordinates of <paramref name="relativeTo"/>.</summary>
@@ -176,7 +350,8 @@ public sealed class Dock
         var visual = (FrameworkElement?)item.Visual ?? item.Element;
         var rect = visual.TransformToVisual(relativeTo)
             .TransformBounds(new Rect(0, 0, visual.ActualWidth, visual.ActualHeight));
-        return new Bounds(rect.X, rect.Y, rect.Width, rect.Height);
+        // The slot as it will be once the Dock has slid into view.
+        return new Bounds(rect.X, rect.Y - _slide.TranslateY, rect.Width, rect.Height);
     }
 
     public void Bounce(string key)
@@ -199,7 +374,7 @@ public sealed class Dock
         var results = DockMath.Magnify(slots, pointer, MaxScale, Radius, out _targetLeft, out _targetRight);
         for (var i = 0; i < _shown.Count; i++)
             (_shown[i].TargetScale, _shown[i].TargetOffset) = (results[i].Scale, results[i].Offset);
-        Animate();
+        StartFrames();
     }
 
     // On the bar (or between it and the screen edge), or on an icon that sticks out above it.
@@ -225,10 +400,10 @@ public sealed class Dock
     {
         foreach (var item in _shown) (item.TargetScale, item.TargetOffset) = (1, 0);
         _targetLeft = _targetRight = 0;
-        Animate();
+        StartFrames();
     }
 
-    private void Animate()
+    private void StartFrames()
     {
         if (_animating) return;
         _animating = true;
@@ -239,6 +414,7 @@ public sealed class Dock
     private void OnFrame(object? sender, object e)
     {
         // Frame-rate independent easing towards the targets.
+        var now = _time.Elapsed.TotalSeconds;
         var k = 1 - Math.Exp(-_clock.Elapsed.TotalSeconds * 20);
         _clock.Restart();
         var moving = false;
@@ -249,20 +425,49 @@ public sealed class Dock
             return value + (target - value) * k;
         }
 
-        foreach (var item in _shown)
+        foreach (var item in _shown.Concat(_exiting).ToList())
         {
             item.Scale = Toward(item.Scale, item.TargetScale);
             item.Offset = Toward(item.Offset, item.TargetOffset);
+            item.Shift = Toward(item.Shift, 0);
             item.Zoom.ScaleX = item.Zoom.ScaleY = item.Scale;
-            item.Zoom.TranslateX = item.Offset;
+            item.Zoom.TranslateX = item.Offset + item.Shift;
+
+            if (item.Presence == item.PresenceTo) continue;
+            var t = (now - item.PresenceStart) / item.PresenceSeconds;
+            item.Presence = t >= 1
+                ? item.PresenceTo
+                : Ease.Lerp(item.PresenceFrom, item.PresenceTo,
+                    item.PresenceTo > item.PresenceFrom ? DockMotion.Out(t) : Ease.Smooth(t));
+            ApplyPresence(item);
+            if (item.Presence != item.PresenceTo) moving = true;
+            else if (item.Exiting)
+            {
+                _exiting.Remove(item);
+                _items.Children.Remove(item.Element);
+            }
         }
+
         _grewLeft = Toward(_grewLeft, _targetLeft);
         _grewRight = Toward(_grewRight, _targetRight);
+        _flipLeft = Toward(_flipLeft, 0);
+        _flipRight = Toward(_flipRight, 0);
         var width = _background.ActualWidth;
         if (width > 0)
         {
-            _widen.ScaleX = (width + _grewLeft + _grewRight) / width;
-            _widen.TranslateX = -_grewLeft;
+            var (left, right) = (_grewLeft + _flipLeft, _grewRight + _flipRight);
+            _widen.ScaleX = Math.Max(0.01, (width + left + right) / width);
+            _widen.TranslateX = -left;
+        }
+
+        if (_reveal != _revealTo)
+        {
+            var elapsed = now - _revealStart;
+            _reveal = elapsed >= _revealSeconds
+                ? _revealTo
+                : DockMotion.Slide(_revealFrom, _revealTo, elapsed, _revealSeconds);
+            ApplyReveal();
+            if (_reveal != _revealTo) moving = true;
         }
 
         if (moving) return;
@@ -300,6 +505,7 @@ public sealed class Dock
         content.Children.Add(visual);
         content.Children.Add(dot);
         var button = Ui.Plain(content);
+        button.Margin = new Thickness(Gap, 0, Gap, 0);
         button.Click += (_, _) => run();
         if (menu != null)
         {
@@ -322,8 +528,9 @@ public sealed class Dock
             Height = 40,
             Fill = Ui.Brush(70, 255, 255, 255),
             VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(Gap, 0, Gap, 0),
         };
-        var item = new Item { Key = key, Element = line };
+        var item = new Item { Key = key, Element = line, Natural = 1 };
         line.RenderTransform = item.Zoom;
         return item;
     }

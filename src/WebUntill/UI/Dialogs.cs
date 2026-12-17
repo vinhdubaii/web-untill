@@ -4,7 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace WebUntill;
 
-public enum SettingsResult { Cancel, Save, Quit }
+public enum SettingsResult { Cancel, Save, Quit, CheckUpdate }
 
 /// <param name="IconFile">A picture the user chose, if any.</param>
 /// <param name="ResetIcon">Go back to the automatic icon.</param>
@@ -91,7 +91,13 @@ public static class Dialogs
         var autostart = Switch("Tự khởi động khi Windows mở", Autostart.IsEnabled);
         var fullScreen = Switch("Toàn màn hình (F11)", settings.FullScreen);
         var stage = Switch("Stage Manager", settings.StageManager);
-        var autoHide = Switch("Tự ẩn Dock", settings.DockAutoHide);
+        var dockMode = new RadioButtons { Header = "Dock" };
+        dockMode.Items.Add("Luôn hiện (cửa sổ không đè lên Dock)");
+        dockMode.Items.Add("Tự ẩn và hiện (rê chuột xuống mép dưới)");
+        dockMode.SelectedIndex = settings.DockAutoHide ? 1 : 0;
+        var fullScreenDock = Switch("Ẩn Dock khi trang web toàn màn hình (đẩy chuột xuống mép dưới để hiện lại)",
+            settings.DockHideInFullScreen);
+        var updates = Switch("Tự kiểm tra bản mới khi mở", settings.CheckUpdates);
         var effects = Switch("Hiệu ứng chuyển động", settings.Effects);
         var lamp = Switch("Magic Lamp khi thu nhỏ", settings.MagicLamp);
         var wobbly = Switch("Wobbly khi kéo cửa sổ", settings.Wobbly);
@@ -141,13 +147,15 @@ public static class Dialogs
         };
         var next = new Button { Content = "Đổi hình nền ngay" };
         next.Click += (_, _) => nextWallpaper();
+        var checkNow = new Button { Content = "Lưu và kiểm tra cập nhật ngay" };
+        var checkRequested = false;
 
         var panel = new StackPanel { Spacing = 10, MinWidth = 420 };
-        foreach (var child in new UIElement[] { autostart, fullScreen, stage, autoHide, effects, lamp, wobbly, rotate, suspend, list, add, next })
+        foreach (var child in new UIElement[] { autostart, fullScreen, stage, dockMode, fullScreenDock, effects, lamp, wobbly, rotate, suspend, list, add, next, updates, checkNow })
             panel.Children.Add(child);
         panel.Children.Add(new TextBlock
         {
-            Text = $"Phiên bản {Version} · Ctrl+Alt+D: Dock · Ctrl+Alt+S: Stage Manager\n" +
+            Text = $"Phiên bản {Version} · Ctrl+Alt+D: luôn hiện / tự ẩn Dock · Ctrl+Alt+S: Stage Manager\n" +
                    "Ctrl+Alt+M: thu nhỏ · Ctrl+Alt+W: đóng · Ctrl+Alt+Q: thoát",
             FontSize = 12,
             Opacity = 0.7,
@@ -165,22 +173,30 @@ public static class Dialogs
             DefaultButton = ContentDialogButton.Primary,
         };
 
+        checkNow.Click += (_, _) =>
+        {
+            checkRequested = true;
+            dialog.Hide();
+        };
+
         var result = await dialog.ShowAsync();
         if (result == ContentDialogResult.Secondary) return SettingsResult.Quit;
-        if (result != ContentDialogResult.Primary) return SettingsResult.Cancel;
+        if (result != ContentDialogResult.Primary && !checkRequested) return SettingsResult.Cancel;
 
         try { Autostart.Set(autostart.IsOn); }
         catch (Exception ex) { Log.Error("autostart", ex); }
         settings.FullScreen = fullScreen.IsOn;
         settings.StageManager = stage.IsOn;
-        settings.DockAutoHide = autoHide.IsOn;
+        settings.DockAutoHide = dockMode.SelectedIndex == 1;
+        settings.DockHideInFullScreen = fullScreenDock.IsOn;
+        settings.CheckUpdates = updates.IsOn;
         settings.Effects = effects.IsOn;
         settings.MagicLamp = lamp.IsOn;
         settings.Wobbly = wobbly.IsOn;
         settings.WallpaperMinutes = Whole(rotate, settings.WallpaperMinutes);
         settings.SuspendMinutes = Whole(suspend, settings.SuspendMinutes);
         settings.WallpaperFolders = folders;
-        return SettingsResult.Save;
+        return checkRequested ? SettingsResult.CheckUpdate : SettingsResult.Save;
     }
 
     private static string Version =>
@@ -201,4 +217,77 @@ public static class Dialogs
 
     private static int Whole(NumberBox box, int fallback) =>
         double.IsNaN(box.Value) ? fallback : (int)Math.Clamp(box.Value, 0, 1440);
+
+    public static async Task MessageAsync(XamlRoot root, string title, string text) =>
+        await new ContentDialog
+        {
+            XamlRoot = root,
+            Title = title,
+            Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, MaxWidth = 420 },
+            CloseButtonText = "Đóng",
+        }.ShowAsync();
+
+    /// <summary>
+    /// Offers a new release. "Cập nhật" keeps the dialog open as a progress bar while <paramref name="download"/> runs.
+    /// True when the installer has been downloaded and is ready to start.
+    /// </summary>
+    public static async Task<bool> UpdateAsync(XamlRoot root, ReleaseInfo release, string current,
+        Func<IProgress<double>, Task> download)
+    {
+        var notes = release.Notes.Trim();
+        if (notes.Length > 700) notes = notes[..700] + "…";
+        var bar = new ProgressBar { Minimum = 0, Maximum = 1, Visibility = Visibility.Collapsed };
+        var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
+        var panel = new StackPanel { Spacing = 10, MinWidth = 380, MaxWidth = 460 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = $"Có bản mới {release.Tag} (đang dùng {current}). Cập nhật xong app sẽ tự mở lại.",
+            TextWrapping = TextWrapping.Wrap,
+        });
+        if (notes.Length > 0)
+            panel.Children.Add(new ScrollViewer
+            {
+                MaxHeight = 160,
+                Content = new TextBlock { Text = notes, TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.75 },
+            });
+        panel.Children.Add(bar);
+        panel.Children.Add(status);
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = root,
+            Title = "Cập nhật web-untill",
+            Content = panel,
+            PrimaryButtonText = "Cập nhật",
+            CloseButtonText = "Để sau",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        var ready = false;
+        dialog.PrimaryButtonClick += async (_, e) =>
+        {
+            var deferral = e.GetDeferral();
+            dialog.IsPrimaryButtonEnabled = false;
+            bar.Visibility = Visibility.Visible;
+            status.Text = "Đang tải bản cài đặt…";
+            try
+            {
+                await download(new Progress<double>(value => bar.Value = value));
+                ready = true;
+            }
+            catch (Exception ex)
+            {
+                Log.Error("update download", ex);
+                status.Text = "Tải không được: " + ex.Message;
+                bar.Visibility = Visibility.Collapsed;
+                dialog.IsPrimaryButtonEnabled = true;
+                e.Cancel = true;
+            }
+            finally
+            {
+                deferral.Complete();
+            }
+        };
+        await dialog.ShowAsync();
+        return ready;
+    }
 }

@@ -4,17 +4,24 @@ Desktop thu nhỏ kiểu macOS cho web app, viết bằng WinUI 3 và WebView2.
 
 ## Cài và chạy
 
-1. Tải `web-untill-YY.MM.N-x64.zip` ở mục Releases.
-2. Giải nén vào một thư mục cố định rồi chạy `web-untill.exe`.
+1. Tải `web-untill-YY.MM.N-setup.exe` ở mục Releases.
+2. Chạy file cài đặt. Mặc định cài cho riêng bạn (không cần quyền admin); chọn "mọi người dùng" nếu muốn.
 
 Cần Windows 10 1809 trở lên và WebView2 Runtime (Windows 11 có sẵn).
 File chưa ký số nên SmartScreen có thể cảnh báo ở lần mở đầu.
+
+**Cập nhật:** app tự hỏi khi có bản mới trên GitHub (tắt hoặc kiểm tra tay trong Cài đặt). Bấm **Cập nhật**
+là app tải file cài đặt, đối chiếu mã SHA-256, đóng lại, cài đè lên bản cũ rồi tự mở lại.
+Danh sách web, đăng nhập và cài đặt nằm ngoài thư mục cài nên được giữ nguyên.
+
+**Đang dùng bản zip cũ?** Cài bằng file `-setup.exe`, sau đó xóa thư mục giải nén cũ.
+Dữ liệu ở `%LOCALAPPDATA%\web-untill` vẫn dùng tiếp.
 
 ## Cách dùng
 
 | Việc | Cách làm |
 |---|---|
-| Hiện Dock | Rê chuột xuống mép dưới |
+| Hiện Dock (khi đang tự ẩn) | Rê chuột xuống mép dưới |
 | Thêm web | Nút **+** trên Dock |
 | Sửa, xóa, đổi vị trí web | Chuột phải vào biểu tượng |
 | Đóng / thu nhỏ / phóng to | Ba nút đỏ, vàng, xanh |
@@ -23,8 +30,20 @@ File chưa ký số nên SmartScreen có thể cảnh báo ở lần mở đầu
 | Tách cửa sổ khỏi nhóm | Chuột phải vào thanh tiêu đề |
 | Cài đặt, thoát | Nút bánh răng trên Dock |
 
-Phím tắt: `F11` toàn màn hình · `Ctrl+Alt+D` Dock · `Ctrl+Alt+S` Stage Manager ·
+Phím tắt: `F11` toàn màn hình · `Ctrl+Alt+D` Dock luôn hiện / tự ẩn · `Ctrl+Alt+S` Stage Manager ·
 `Ctrl+Alt+M` thu nhỏ · `Ctrl+Alt+W` đóng · `Ctrl+Alt+Q` thoát.
+
+**Dock** có ba kiểu hiện/ẩn như macOS (chọn trong Cài đặt):
+
+1. **Luôn hiện** — Dock đứng yên ở mép dưới và chừa chỗ, cửa sổ phóng to không đè lên nó.
+2. **Tự ẩn và hiện** (mặc định) — Dock ẩn hẳn để rộng chỗ; rê chuột xuống mép dưới thì trượt ra,
+   rời đi thì thu lại. `Ctrl+Alt+D` đổi nhanh giữa kiểu 1 và 2.
+3. **Ẩn khi trang web toàn màn hình** — kể cả ở kiểu *Luôn hiện*, Dock tự ẩn khi trang vào toàn màn hình
+   (video, game…). Muốn gọi lại, đưa chuột xuống mép dưới và đẩy nhẹ xuống thêm một chút (giữ khoảng nửa giây).
+   Tắt được trong Cài đặt.
+
+Dock trượt ra/vào mượt, dãn ra hoặc thu lại khi thêm, xóa, đổi chỗ icon hay có cửa sổ thu nhỏ vào Dock;
+cửa sổ phóng to cũng trượt theo khi Dock đổi kiểu.
 
 **Hiệu ứng:** Dock phóng to theo chuột, Magic Lamp khi thu nhỏ, Wobbly bản nhẹ khi kéo cửa sổ.
 Tắt từng cái trong Cài đặt.
@@ -42,5 +61,14 @@ Dữ liệu (danh sách web, đăng nhập, log) nằm ở `%LOCALAPPDATA%\web-u
 ## Phát hành
 
 Mỗi lần push lên `main`, GitHub Actions build và tạo Release theo `năm.tháng.lần build`,
-ví dụ `26.04.3`. Thêm `[skip ci]` vào commit để bỏ qua. Push chỉ sửa file `.md` không tạo Release.
-Pull request chỉ build thử, không phát hành.
+ví dụ `26.04.3`. Release có hai file: `web-untill-<bản>-setup.exe` (làm bằng Inno Setup,
+script ở `installer/web-untill.iss`) và `.sha256` của nó. Không còn file zip.
+Thêm `[skip ci]` vào commit để bỏ qua. Push chỉ sửa file `.md` không tạo Release.
+Pull request chỉ build thử và đính kèm file cài đặt, không phát hành.
+
+App so số bản của mình với Release mới nhất (`api.github.com/repos/vinhdubaii/web-untill/releases/latest`),
+nên đừng đổi tên file `-setup.exe` và đừng tạo Release không có file này.
+Bản build trên máy (số bản `0.0.0`) không tự hỏi cập nhật.
+
+Tự đóng gói trên máy: `dotnet publish src/WebUntill/WebUntill.csproj -c Release -r win-x64 -o out -p:Platform=x64`,
+rồi `ISCC /DAppTag=0.0.1 /DAppVersion=0.0.1 /DSourceDir=%CD%\out installer\web-untill.iss` (cần Inno Setup 6.5 trở lên).

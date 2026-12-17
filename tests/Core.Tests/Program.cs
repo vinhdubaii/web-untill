@@ -117,5 +117,47 @@ Check(IconSources.Google("http://192.168.1.2/") is null && IconSources.Google("h
 Check(IconSources.SameSite("https://www.youtube.com/a", "https://youtube.com/")
       && !IconSources.SameSite("https://accounts.google.com/", "https://mail.google.com/"), "same site");
 
+// Dock sliding
+Check(Near(DockMotion.Slide(0, 1, 0, 0.4), 0) && Near(DockMotion.Slide(0, 1, 0.4, 0.4), 1), "slide runs from start to end");
+Check(DockMotion.Slide(0, 1, 0.1, 0.4) > 0.7, "showing starts fast");
+Check(DockMotion.Slide(1, 0, 0.1, 0.4) > 0.75, "hiding starts gently");
+var slideSamples = Enumerable.Range(0, 41).Select(i => DockMotion.Slide(0, 1, i * 0.01, 0.4)).ToList();
+Check(slideSamples.Zip(slideSamples.Skip(1)).All(p => p.Second >= p.First - 1e-9), "slide never goes backwards");
+Check(Near(DockMotion.SlideSeconds(0, 1), DockMotion.ShowSeconds) && Near(DockMotion.SlideSeconds(1, 0), DockMotion.HideSeconds)
+      && Near(DockMotion.SlideSeconds(0.5, 1), DockMotion.ShowSeconds / 2), "half a slide takes half the time");
+Check(Near(DockMotion.Out(0), 0) && Near(DockMotion.Out(1), 1) && Near(DockMotion.Out(2), 1), "ease-out is clamped");
+
+// Dock visibility: Always Show / Auto-hide / hidden over full screen
+Check(!DockVisibility.IsHidden(false, true, false, false), "always show stays visible");
+Check(DockVisibility.IsHidden(true, true, false, false) && !DockVisibility.IsHidden(true, true, false, true), "auto-hide waits for the pointer");
+Check(DockVisibility.IsHidden(false, true, true, false), "always show still hides over a full-screen page");
+Check(!DockVisibility.IsHidden(false, true, true, true), "pushing the edge brings it back over a full-screen page");
+Check(!DockVisibility.IsHidden(false, false, true, false), "full-screen hiding can be turned off");
+Check(DockVisibility.Reserved(false, 96) == 96 && DockVisibility.Reserved(true, 96) == 0, "only Always Show reserves space");
+
+// Release versions
+Check(ReleaseVersion.IsNewer("26.12.4", "26.12.3") && ReleaseVersion.IsNewer("27.01.1", "26.12.9"), "newer release");
+Check(ReleaseVersion.IsNewer("26.12.10", "26.12.9"), "numbers, not text, are compared");
+Check(!ReleaseVersion.IsNewer("26.12.3", "26.12.3") && !ReleaseVersion.IsNewer("26.11.8", "26.12.1"), "same or older is not an update");
+Check(ReleaseVersion.Parse("v26.12.3+abc") == new Version(26, 12, 3) && ReleaseVersion.Parse("26.12.3-beta") == new Version(26, 12, 3), "tag decorations");
+Check(ReleaseVersion.Parse("dev") is null && ReleaseVersion.Parse("") is null && ReleaseVersion.Parse("1") is null
+      && ReleaseVersion.Parse("a.b.c") is null && !ReleaseVersion.IsNewer("latest", "26.12.3"), "not a version");
+
+// GitHub release
+using var release = System.Text.Json.JsonDocument.Parse("""
+{"tag_name":"26.12.4","body":"notes","html_url":"https://github.com/x/y/releases/tag/26.12.4","draft":false,
+ "assets":[{"name":"web-untill-26.12.4-setup.exe.sha256","browser_download_url":"https://github.com/h"},
+           {"name":"web-untill-26.12.4-setup.exe","browser_download_url":"https://github.com/s","size":1234}]}
+""");
+var found = Updater.Parse(release.RootElement, "26.12.3");
+Check(found is { Tag: "26.12.4", SetupUrl: "https://github.com/s", Size: 1234, HashUrl: "https://github.com/h" }, "release: installer and hash found");
+Check(Updater.Parse(release.RootElement, "26.12.4") is null, "release: already up to date");
+using var zipOnly = System.Text.Json.JsonDocument.Parse("""{"tag_name":"26.12.4","assets":[{"name":"web-untill-26.12.4-x64.zip","browser_download_url":"https://github.com/z"}]}""");
+Check(Updater.Parse(zipOnly.RootElement, "26.12.3") is null, "release: no installer attached");
+using var insecure = System.Text.Json.JsonDocument.Parse("""{"tag_name":"26.12.4","assets":[{"name":"a-setup.exe","browser_download_url":"http://evil/a.exe"}]}""");
+Check(Updater.Parse(insecure.RootElement, "26.12.3") is null, "release: only https downloads");
+using var junk = System.Text.Json.JsonDocument.Parse("[1,2]");
+Check(Updater.Parse(junk.RootElement, "26.12.3") is null, "release: bad input");
+
 Console.WriteLine(failures == 0 ? "All tests passed" : $"{failures} test(s) failed");
 return failures == 0 ? 0 : 1;

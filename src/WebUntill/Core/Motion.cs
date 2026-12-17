@@ -113,3 +113,74 @@ public struct Spring
 
     public readonly bool IsAtRest => Math.Abs(Value) < 0.02 && Math.Abs(Velocity) < 0.1;
 }
+
+/// <summary>Timing of the Dock sliding in and out, and of its items growing and shrinking.</summary>
+public static class DockMotion
+{
+    public const double ShowSeconds = 0.38;
+    public const double HideSeconds = 0.28;
+    public const double ItemInSeconds = 0.34;
+    public const double ItemOutSeconds = 0.22;
+    /// <summary>How long the pointer has to rest on the screen edge to bring the Dock back over a full-screen page.</summary>
+    public const double FullScreenPushSeconds = 0.45;
+
+    /// <summary>Quintic ease-out: fast start, very soft landing.</summary>
+    public static double Out(double t) => 1 - Math.Pow(1 - Math.Clamp(t, 0, 1), 5);
+
+    /// <summary>Ease-in-out for retracting.</summary>
+    public static double InOut(double t) => Ease.Cosine(Math.Clamp(t, 0, 1));
+
+    /// <summary>
+    /// Where a slide that was aimed at <paramref name="to"/> now stands, after <paramref name="elapsed"/> seconds.
+    /// A change of direction starts from the current position, so the Dock never jumps.
+    /// </summary>
+    public static double Slide(double from, double to, double elapsed, double seconds)
+    {
+        var t = seconds <= 0 ? 1 : Math.Clamp(elapsed / seconds, 0, 1);
+        return Ease.Lerp(from, to, to > from ? Out(t) : InOut(t));
+    }
+
+    /// <summary>Seconds a slide from <paramref name="from"/> to <paramref name="to"/> should take (partial slides are shorter).</summary>
+    public static double SlideSeconds(double from, double to) =>
+        Math.Abs(to - from) * (to > from ? ShowSeconds : HideSeconds);
+}
+
+/// <summary>Whether the Dock is out of sight, given the settings and what is on screen.</summary>
+public static class DockVisibility
+{
+    /// <param name="autoHide">Auto-hide mode (otherwise Always Show).</param>
+    /// <param name="hideInFullScreen">Hide over full-screen pages.</param>
+    /// <param name="fullScreen">A page is full screen right now.</param>
+    /// <param name="revealed">The pointer asked for the Dock (edge, hover) and it has not been dismissed.</param>
+    public static bool IsHidden(bool autoHide, bool hideInFullScreen, bool fullScreen, bool revealed) =>
+        ((hideInFullScreen && fullScreen) || autoHide) && !revealed;
+
+    /// <summary>Screen height the Dock takes from windows: nothing when it hides itself.</summary>
+    public static double Reserved(bool autoHide, double height) => autoHide ? 0 : height;
+}
+
+/// <summary>Release numbers like 26.12.3 (year.month.build), as produced by scripts/next-version.sh.</summary>
+public static class ReleaseVersion
+{
+    /// <summary>Parses "26.12.3", "v26.12.3" and "26.12.3+abc"; null when it is not a version.</summary>
+    public static Version? Parse(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var core = text.Trim().TrimStart('v', 'V');
+        var cut = core.IndexOfAny(new[] { '+', '-', ' ' });
+        if (cut >= 0) core = core[..cut];
+        var parts = core.Split('.');
+        if (parts.Length is < 2 or > 4 || !parts.All(p => p.Length > 0 && p.All(char.IsAsciiDigit))) return null;
+        try
+        {
+            return Version.Parse(core);
+        }
+        catch (Exception ex) when (ex is FormatException or OverflowException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    public static bool IsNewer(string? candidate, string? current) =>
+        Parse(candidate) is { } a && Parse(current) is { } b && a > b;
+}

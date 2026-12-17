@@ -24,11 +24,24 @@ public sealed partial class MainWindow : Window, IShell
     // Window changes are serialized because thumbnails are captured asynchronously.
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly DispatcherTimer _hideDock = new() { Interval = TimeSpan.FromMilliseconds(600) };
+    // Over a full-screen page the pointer has to rest on the edge for a moment ("push") to bring the Dock back.
+    private readonly DispatcherTimer _push = new()
+    {
+        Interval = TimeSpan.FromSeconds(DockMotion.FullScreenPushSeconds),
+    };
+    private readonly Border _edge = new()
+    {
+        Height = 4,
+        Background = Ui.Clear,
+        VerticalAlignment = VerticalAlignment.Bottom,
+    };
     private readonly DispatcherTimer _housekeeping = new() { Interval = TimeSpan.FromSeconds(30) };
     private Hotkeys? _hotkeys;
     private int _nextWindow = 1;
     private int _dockHolds;
     private bool _dockShown = true; // visible at start so it can be discovered
+    private bool _dockOverFullScreen; // the Dock is hiding because a page is full screen
+    private bool _updating;
     private bool _dialogOpen;
     private bool _loaded;
     private bool _closed;
@@ -47,7 +60,8 @@ public sealed partial class MainWindow : Window, IShell
         _dock = new Dock(this, () => _closed
             ? null
             : MouseCursor.PositionIn(WinRT.Interop.WindowNative.GetWindowHandle(this),
-                _root.XamlRoot?.RasterizationScale ?? 1)) { Magnify = _settings.Effects };
+                _root.XamlRoot?.RasterizationScale ?? 1))
+        { Magnify = _settings.Effects, Animated = _settings.Effects };
 
         var gradient = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
         gradient.GradientStops.Add(new GradientStop { Color = Ui.Brush(255, 28, 37, 65).Color, Offset = 0 });
@@ -61,21 +75,28 @@ public sealed partial class MainWindow : Window, IShell
         desktopMenu.Items.Add(Ui.Item("Cài đặt…", ShowSettings));
         background.ContextFlyout = desktopMenu;
 
-        var edge = new Border
+        _edge.PointerEntered += (_, _) =>
         {
-            Height = 4,
-            Background = Ui.Clear,
-            VerticalAlignment = VerticalAlignment.Bottom,
+            if (_dockOverFullScreen) _push.Start();
+            else ShowDock();
         };
-        edge.PointerEntered += (_, _) => ShowDock();
-        edge.PointerExited += (_, _) => _hideDock.Start();
+        _edge.PointerExited += (_, _) =>
+        {
+            _push.Stop();
+            _hideDock.Start();
+        };
+        _push.Tick += (_, _) =>
+        {
+            _push.Stop();
+            ShowDock();
+        };
 
         _dock.Root.PointerEntered += (_, _) => ShowDock();
         _dock.Root.PointerMoved += (_, _) => _hideDock.Stop();
         _dock.PointerLeft += () => _hideDock.Start();
 
         foreach (var layer in new FrameworkElement[]
-                 { _wallpaper.Image, background, _desktop, _strip.Root, edge, _dock.Root, _effects })
+                 { _wallpaper.Image, background, _desktop, _strip.Root, _edge, _dock.Root, _effects })
             _root.Children.Add(layer);
         Content = _root;
 
@@ -114,6 +135,7 @@ public sealed partial class MainWindow : Window, IShell
             _hideDock.Start();
             Autostart.Refresh();
             await _wallpaper.ReloadAsync();
+            if (_settings.CheckUpdates && Updater.IsRelease) await CheckUpdateAsync(manual: false);
         }
         catch (Exception ex)
         {
@@ -125,6 +147,7 @@ public sealed partial class MainWindow : Window, IShell
     {
         _closed = true; // XAML callbacks can still arrive while the window is being torn down
         _hideDock.Stop();
+        _push.Stop();
         _housekeeping.Stop();
         _wallpaper.Stop();
         _hotkeys?.Dispose();
@@ -151,7 +174,7 @@ public sealed partial class MainWindow : Window, IShell
     {
         var (width, height) = (_desktop.ActualWidth, _desktop.ActualHeight);
         if (window.IsContentFullScreen) return new Bounds(0, 0, width, height);
-        var usable = height - (_settings.DockAutoHide ? 0 : Dock.ReservedHeight);
+        var usable = height - DockVisibility.Reserved(_settings.DockAutoHide, Dock.ReservedHeight);
         var inset = StripInset;
         if (window.IsZoomed) return new Bounds(inset, 0, Math.Max(0, width - inset), Math.Max(0, usable));
         var bounds = window.Bounds.Clamp(width, usable);
@@ -228,15 +251,35 @@ public sealed partial class MainWindow : Window, IShell
         ApplyDock();
     }
 
+    // Ctrl+Alt+D switches between Always Show and Auto-hide, like Option+Command+D on a Mac.
     private void ToggleDock()
     {
         _hideDock.Stop();
-        _dockShown = !_dockShown;
+        Reflow(() =>
+        {
+            _settings.DockAutoHide = !_settings.DockAutoHide;
+            _dockShown = !_settings.DockAutoHide;
+        });
+        Save();
         ApplyDock();
     }
 
-    private void ApplyDock() =>
-        _dock.SetHidden(ContentFullScreen is not null || (_settings.DockAutoHide && !_dockShown));
+    private void ApplyDock()
+    {
+        var fullScreen = ContentFullScreen is not null;
+        var over = _settings.DockHideInFullScreen && fullScreen;
+        if (over != _dockOverFullScreen)
+        {
+            // A page just went full screen (or left it): start from a Dock that has to be asked for.
+            _dockOverFullScreen = over;
+            _dockShown = false;
+            _hideDock.Stop();
+            _push.Stop();
+            _edge.Height = over ? 2 : 4;
+        }
+        _dock.SetHidden(DockVisibility.IsHidden(
+            _settings.DockAutoHide, _settings.DockHideInFullScreen, fullScreen, _dockShown));
+    }
 
     public void HoldDock(bool hold)
     {
@@ -498,16 +541,43 @@ public sealed partial class MainWindow : Window, IShell
         var old = DisplayedBounds(window);
         window.IsZoomed = !window.IsZoomed;
         Place(window);
-        if (!_settings.Effects) return;
-        // Lay out once at the new size, then animate from the old rectangle with a transform.
-        var now = DisplayedBounds(window);
-        _ = Animator.Run(window, 260, Ease.OutCubic, t =>
+        AnimateBounds(window, old, DisplayedBounds(window), 260);
+    }
+
+    // Lay out once at the new size, then animate from the old rectangle with a transform.
+    private void AnimateBounds(WebWindow window, Bounds old, Bounds now, double milliseconds)
+    {
+        if (!_settings.Effects || old == now) return;
+        _ = Animator.Run(window, milliseconds, Ease.OutCubic, t =>
         {
             window.Motion.ScaleX = Ease.Lerp(old.Width / Math.Max(1, now.Width), 1, t);
             window.Motion.ScaleY = Ease.Lerp(old.Height / Math.Max(1, now.Height), 1, t);
             window.Motion.TranslateX = (old.X - now.X) * (1 - t);
             window.Motion.TranslateY = (old.Y - now.Y) * (1 - t);
         });
+    }
+
+    // The Dock reserving (or giving back) screen space moves maximized windows: let them glide there.
+    private Dictionary<WebWindow, Bounds> VisibleBounds() => _windows.Values
+        .Where(w => _model.IsVisible(w.Number))
+        .ToDictionary(w => w, DisplayedBounds);
+
+    private void Reflow(Action change)
+    {
+        var before = VisibleBounds();
+        change();
+        Reflow(before);
+    }
+
+    private void Reflow(Dictionary<WebWindow, Bounds> before)
+    {
+        foreach (var (window, old) in before)
+        {
+            if (!_windows.ContainsKey(window.Number) || window.IsClosing) continue;
+            window.ResetMotion();
+            Place(window);
+            AnimateBounds(window, old, DisplayedBounds(window), 340);
+        }
     }
 
     public bool CanDetach(WebWindow window) =>
@@ -644,16 +714,63 @@ public sealed partial class MainWindow : Window, IShell
     public async void ShowSettings()
     {
         var result = SettingsResult.Cancel;
+        var before = VisibleBounds(); // the dialog changes the settings that decide where windows may go
+        var wasAutoHide = _settings.DockAutoHide;
         await DialogAsync(async () =>
             result = await Dialogs.SettingsAsync(_root.XamlRoot, AppWindow.Id, _settings, _wallpaper.Next));
 
         if (result == SettingsResult.Quit) this.Close();
-        if (result != SettingsResult.Save) return;
+        if (result is not (SettingsResult.Save or SettingsResult.CheckUpdate)) return;
         Save();
         ApplyScreenMode();
         _dock.Magnify = _settings.Effects;
+        _dock.Animated = _settings.Effects;
+        if (wasAutoHide != _settings.DockAutoHide) _dockShown = !_settings.DockAutoHide;
+        Reflow(before);
+        ApplyDock();
+        _hideDock.Start();
         await ChangeAsync(() => _model.Enabled = _settings.StageManager);
         await _wallpaper.ReloadAsync();
+        if (result == SettingsResult.CheckUpdate) await CheckUpdateAsync(manual: true);
+    }
+
+    // ---- updates (GitHub Releases + Inno Setup) ----
+
+    private async Task CheckUpdateAsync(bool manual)
+    {
+        if (_updating || _closed) return;
+        _updating = true;
+        try
+        {
+            var release = await Updater.CheckAsync();
+            if (release is null)
+            {
+                if (manual)
+                    await DialogAsync(() => Dialogs.MessageAsync(_root.XamlRoot, "Đã là bản mới nhất",
+                        $"Bạn đang dùng phiên bản {Updater.CurrentVersion}."));
+                return;
+            }
+
+            string? setup = null;
+            var ready = false;
+            await DialogAsync(async () => ready = await Dialogs.UpdateAsync(_root.XamlRoot, release,
+                Updater.CurrentVersion, async progress => setup = await Updater.DownloadAsync(release, progress)));
+            if (!ready || setup is null || _closed) return;
+
+            Updater.Install(setup);
+            this.Close(); // the installer needs the files; it starts the new version when it is done
+        }
+        catch (Exception ex)
+        {
+            Log.Error("update", ex);
+            if (manual && !_closed)
+                await DialogAsync(() => Dialogs.MessageAsync(_root.XamlRoot, "Không kiểm tra được",
+                    "Không kết nối được tới GitHub. Thử lại sau nhé."));
+        }
+        finally
+        {
+            _updating = false;
+        }
     }
 
     private void ApplyScreenMode()
