@@ -30,6 +30,11 @@ public interface IShell
     void EditApp(WebApp app);
     void RemoveApp(WebApp app);
     void MoveApp(WebApp app, int delta);
+    void MovePinned(WebApp app, int delta);
+    bool IsPinned(WebApp app);
+    void SetPinned(WebApp app, bool pinned);
+    void ToggleLaunchpad();
+    bool StageManagerOn { get; }
     void ActivateStage(int stageId);
     void MergeStage(int stageId);
     void CloseStage(int stageId);

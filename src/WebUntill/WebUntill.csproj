@@ -27,6 +27,12 @@
     <PackageReference Include="Microsoft.Graphics.Win2D" Version="1.4.0" />
   </ItemGroup>
   <ItemGroup>
+    <!-- Pictures the app loads from disk next to the exe, e.g. Assets/lp.png (the Launchpad icon). -->
+    <Content Remove="Assets\**\*.png" />
+    <None Remove="Assets\**\*.png" />
+    <Content Include="Assets\**\*.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- Compiled when the app runs, see Platform/ShaderCompiler.cs. -->
     <EmbeddedResource Include="UI/Genie.hlsl" LogicalName="Genie.hlsl" />
   </ItemGroup>

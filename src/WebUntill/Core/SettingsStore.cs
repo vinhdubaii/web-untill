@@ -16,9 +16,7 @@ public sealed class SettingsStore
         {
             var settings = JsonSerializer.Deserialize<Settings>(File.ReadAllText(_path), Options)
                            ?? Settings.CreateDefault();
-            settings.Apps ??= new();
-            settings.WallpaperFolders ??= new();
-            return settings;
+            return settings.Normalize();
         }
         catch (JsonException)
         {

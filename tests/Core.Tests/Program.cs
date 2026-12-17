@@ -67,6 +67,35 @@ File.WriteAllText(Path.Combine(dir, "settings.json"), "{broken");
 Check(store.Load().Apps.Count == 2 && File.Exists(Path.Combine(dir, "settings.json.bad")), "corrupt file kept");
 Directory.Delete(dir, true);
 
+// Pins: the Launchpad holds every site, the Dock only the pinned ones
+var pins = Settings.CreateDefault();
+Check(pins.PinnedApps().SequenceEqual(pins.Apps), "default sites start pinned");
+var added = new WebApp { Name = "New" };
+pins.Apps.Add(added);
+Check(!pins.IsPinned(added) && pins.PinnedApps().Count == 2, "a new site is not pinned");
+pins.Pin(added);
+pins.Pin(added);
+Check(pins.DockApps!.Count == 3 && pins.PinnedApps()[2] == added, "pin goes to the end, once");
+pins.MovePinned(added, -1);
+Check(pins.PinnedApps()[1] == added && pins.Apps[2] == added, "moving in the Dock keeps the Launchpad order");
+pins.MovePinned(added, 5);
+Check(pins.PinnedApps()[1] == added, "move out of range does nothing");
+pins.Unpin(added);
+Check(!pins.IsPinned(added) && pins.Apps.Contains(added), "unpin keeps the site");
+var old = System.Text.Json.JsonSerializer.Deserialize<Settings>("""{"Apps":[{"Id":"a"},{"Id":"b"}]}""")!.Normalize();
+Check(old.DockApps!.SequenceEqual(new[] { "a", "b" }), "sites from an older version stay pinned");
+var none = System.Text.Json.JsonSerializer.Deserialize<Settings>("""{"Apps":[{"Id":"a"}],"DockApps":[]}""")!.Normalize();
+Check(none.DockApps!.Count == 0, "unpinning everything survives a restart");
+var stale = System.Text.Json.JsonSerializer.Deserialize<Settings>("""{"Apps":[{"Id":"a"}],"DockApps":["gone","a","a"]}""")!.Normalize();
+Check(stale.DockApps!.SequenceEqual(new[] { "a" }), "unknown and duplicate pins are dropped");
+
+// Launchpad search and paging
+Check(LaunchpadLayout.Matches(new WebApp { Name = "Đọc Báo" }, "doc bao"), "search ignores Vietnamese accents");
+Check(LaunchpadLayout.Matches(new WebApp { Name = "X", Url = "https://github.com/" }, "GitHub"), "search looks at the address");
+Check(!LaunchpadLayout.Matches(new WebApp { Name = "YouTube" }, "zalo"), "search misses");
+Check(LaunchpadLayout.Grid(1920, 900) == (7, 5) && LaunchpadLayout.Grid(100, 100) == (1, 1), "grid fits the screen");
+Check(LaunchpadLayout.Pages(0, 35) == 1 && LaunchpadLayout.Pages(35, 35) == 1 && LaunchpadLayout.Pages(36, 35) == 2, "page count");
+
 // Dock magnification
 var slots = Enumerable.Range(0, 7).Select(i => new DockMath.Slot(i * 54, 46, i != 5)).ToList();
 var mid = slots[3].Left + 23;

@@ -35,7 +35,10 @@ public sealed class WebApp
 
 public sealed class Settings
 {
+    /// <summary>Every site that was added. This is what the Launchpad shows.</summary>
     public List<WebApp> Apps { get; set; } = new();
+    /// <summary>Ids of the sites pinned to the Dock, in Dock order. Null in files from before the Launchpad.</summary>
+    public List<string>? DockApps { get; set; }
     public List<string> WallpaperFolders { get; set; } = new();
     public string? CurrentWallpaper { get; set; }
     /// <summary>0 turns rotation off.</summary>
@@ -55,12 +58,46 @@ public sealed class Settings
     public bool MagicLamp { get; set; } = true;
     public bool Wobbly { get; set; } = true;
 
-    public static Settings CreateDefault() => new()
+    public bool IsPinned(WebApp app) => DockApps?.Contains(app.Id) == true;
+
+    public void Pin(WebApp app)
+    {
+        DockApps ??= new();
+        if (!DockApps.Contains(app.Id)) DockApps.Add(app.Id);
+    }
+
+    public void Unpin(WebApp app) => DockApps?.Remove(app.Id);
+
+    public IReadOnlyList<WebApp> PinnedApps() => (DockApps ?? new())
+        .Select(id => Apps.FirstOrDefault(a => a.Id == id)).OfType<WebApp>().ToList();
+
+    /// <summary>Moves a pinned site along the Dock. The order in the Launchpad stays as it is.</summary>
+    public void MovePinned(WebApp app, int delta)
+    {
+        var from = DockApps?.IndexOf(app.Id) ?? -1;
+        var to = from + delta;
+        if (from < 0 || to < 0 || to >= DockApps!.Count) return;
+        (DockApps[from], DockApps[to]) = (DockApps[to], DockApps[from]);
+    }
+
+    /// <summary>Fills in the pins of an older settings file and drops ids that no longer exist.</summary>
+    public Settings Normalize()
+    {
+        Apps ??= new();
+        WallpaperFolders ??= new();
+        // Before the Launchpad every site was in the Dock, so an old list stays pinned.
+        DockApps ??= Apps.Select(a => a.Id).ToList();
+        var known = Apps.Select(a => a.Id).ToHashSet();
+        DockApps = DockApps.Where(known.Contains).Distinct().ToList();
+        return this;
+    }
+
+    public static Settings CreateDefault() => new Settings
     {
         Apps =
         {
             new WebApp { Name = "Google", Url = "https://www.google.com/" },
             new WebApp { Name = "YouTube", Url = "https://www.youtube.com/" },
         },
-    };
+    }.Normalize();
 }

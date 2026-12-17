@@ -3,13 +3,14 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Foundation;
 using Rectangle = Microsoft.UI.Xaml.Shapes.Rectangle;
 using Ellipse = Microsoft.UI.Xaml.Shapes.Ellipse;
 
 namespace WebUntill;
 
-/// <summary>Pinned sites, minimized windows and the system buttons, with macOS-style magnification.</summary>
+/// <summary>The Launchpad, pinned and running sites and minimized windows, with macOS-style magnification.</summary>
 public sealed class Dock
 {
     public const double ReservedHeight = 96;
@@ -146,10 +147,13 @@ public sealed class Dock
     public void ReleaseAll() => _reserved.Clear();
 
     // Items are reused between updates so that hover and bounce animations survive.
-    public void Rebuild(IReadOnlyList<WebApp> apps, ISet<string> running,
-        IReadOnlyList<WebWindow> minimized, bool stageManager)
+    public void Rebuild(IReadOnlyList<WebApp> apps, ISet<string> running, IReadOnlyList<WebWindow> minimized)
     {
         var wanted = new List<Item>();
+
+        var launchpad = Get("launchpad", () => Entry("launchpad", _shell.ToggleLaunchpad, LaunchpadMenu()));
+        Update(launchpad, "Launchpad", "launchpad", LaunchpadIcon, false);
+        wanted.Add(launchpad);
 
         foreach (var app in apps)
         {
@@ -157,10 +161,6 @@ public sealed class Dock
             Update(item, app.Name, Icons.Stamp(app), () => Icons.Create(app, IconSize), running.Contains(app.Id));
             wanted.Add(item);
         }
-
-        var add = Get("add", () => Entry("add", _shell.AddApp));
-        Update(add, "Thêm web", "add", () => Glyph("\uE710"), false);
-        wanted.Add(add);
 
         // A window on its way out of the Dock keeps its old place until it has landed.
         var slots = minimized.ToList();
@@ -184,15 +184,6 @@ public sealed class Dock
                 wanted.Add(item);
             }
         }
-
-        wanted.Add(Get("sep:system", () => Separator("sep:system")));
-        var stage = Get("stage", () => Entry("stage", _shell.ToggleStageManager));
-        Update(stage, stageManager ? "Tắt Stage Manager" : "Bật Stage Manager", "stage",
-            () => Glyph("\uE8A9"), stageManager);
-        wanted.Add(stage);
-        var settings = Get("settings", () => Entry("settings", _shell.ShowSettings));
-        Update(settings, "Cài đặt", "settings", () => Glyph("\uE713"), false);
-        wanted.Add(settings);
 
         foreach (var key in _known.Keys.Except(wanted.Select(i => i.Key)).ToList()) _known.Remove(key);
         if (wanted.SequenceEqual(_shown)) return;
@@ -538,16 +529,45 @@ public sealed class Dock
         return item;
     }
 
+    // Built each time it opens: the same icon can be pinned one moment and only running the next.
     private MenuFlyout AppMenu(WebApp app)
     {
         var menu = new MenuFlyout();
-        menu.Items.Add(Ui.Item("Mở", () => _shell.Open(app)));
-        menu.Items.Add(Ui.Item("Mở thêm cửa sổ", () => _shell.OpenNew(app)));
-        menu.Items.Add(Ui.Item("Sửa…", () => _shell.EditApp(app)));
-        menu.Items.Add(Ui.Item("Chuyển sang trái", () => _shell.MoveApp(app, -1)));
-        menu.Items.Add(Ui.Item("Chuyển sang phải", () => _shell.MoveApp(app, 1)));
-        menu.Items.Add(new MenuFlyoutSeparator());
-        menu.Items.Add(Ui.Item("Xóa khỏi Dock", () => _shell.RemoveApp(app)));
+        void Fill()
+        {
+            menu.Items.Clear();
+            menu.Items.Add(Ui.Item("Mở", () => _shell.Open(app)));
+            menu.Items.Add(Ui.Item("Mở thêm cửa sổ", () => _shell.OpenNew(app)));
+            menu.Items.Add(Ui.Item("Sửa…", () => _shell.EditApp(app)));
+            menu.Items.Add(new MenuFlyoutSeparator());
+            if (_shell.IsPinned(app))
+            {
+                menu.Items.Add(Ui.Item("Chuyển sang trái", () => _shell.MovePinned(app, -1)));
+                menu.Items.Add(Ui.Item("Chuyển sang phải", () => _shell.MovePinned(app, 1)));
+                menu.Items.Add(Ui.Item("Bỏ ghim khỏi Dock", () => _shell.SetPinned(app, false)));
+            }
+            else menu.Items.Add(Ui.Item("Ghim vào Dock", () => _shell.SetPinned(app, true)));
+        }
+        Fill();
+        menu.Opening += (_, _) => Fill();
+        return menu;
+    }
+
+    private MenuFlyout LaunchpadMenu()
+    {
+        var menu = new MenuFlyout();
+        void Fill()
+        {
+            menu.Items.Clear();
+            menu.Items.Add(Ui.Item("Mở Launchpad", _shell.ToggleLaunchpad));
+            menu.Items.Add(Ui.Item("Thêm web…", _shell.AddApp));
+            menu.Items.Add(new MenuFlyoutSeparator());
+            menu.Items.Add(Ui.Item(_shell.StageManagerOn ? "Tắt Stage Manager" : "Bật Stage Manager",
+                _shell.ToggleStageManager));
+            menu.Items.Add(Ui.Item("Cài đặt…", _shell.ShowSettings));
+        }
+        Fill();
+        menu.Opening += (_, _) => Fill();
         return menu;
     }
 
@@ -557,6 +577,25 @@ public sealed class Dock
         menu.Items.Add(Ui.Item("Mở lại", () => _shell.Restore(window)));
         menu.Items.Add(Ui.Item("Đóng", () => _shell.Close(window)));
         return menu;
+    }
+
+    // Assets/lp.png next to the exe; a plain glyph until that file is there.
+    private static FrameworkElement LaunchpadIcon()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Assets", "lp.png");
+        if (!File.Exists(path)) return Glyph("\uE71D");
+        return new Image
+        {
+            Width = IconSize,
+            Height = IconSize,
+            Stretch = Stretch.Uniform,
+            Source = new BitmapImage
+            {
+                DecodePixelType = DecodePixelType.Logical,
+                DecodePixelWidth = (int)Math.Ceiling(IconSize * MaxScale),
+                UriSource = new Uri(path),
+            },
+        };
     }
 
     private static FrameworkElement Glyph(string glyph) => new Border

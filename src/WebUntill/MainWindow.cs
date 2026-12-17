@@ -6,7 +6,7 @@ using Windows.Foundation;
 
 namespace WebUntill;
 
-/// <summary>The desktop: wallpaper, web windows, Stage strip and Dock, inside one full-screen window.</summary>
+/// <summary>The desktop: wallpaper, web windows, Stage strip, Launchpad and Dock, inside one full-screen window.</summary>
 public sealed partial class MainWindow : Window, IShell
 {
     private readonly SettingsStore _store = new(AppPaths.Settings);
@@ -20,6 +20,7 @@ public sealed partial class MainWindow : Window, IShell
     private readonly Wallpaper _wallpaper;
     private readonly StageStrip _strip;
     private readonly Dock _dock;
+    private readonly Launchpad _launchpad;
 
     // Window changes are serialized because thumbnails are captured asynchronously.
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -48,6 +49,7 @@ public sealed partial class MainWindow : Window, IShell
 
     public UIElement Surface => _desktop;
     public bool Wobbly => _settings.Effects && _settings.Wobbly;
+    public bool StageManagerOn => _model.Enabled;
     private bool Lamp => _settings.Effects && _settings.MagicLamp;
 
     public MainWindow()
@@ -62,6 +64,13 @@ public sealed partial class MainWindow : Window, IShell
             : MouseCursor.PositionIn(WinRT.Interop.WindowNative.GetWindowHandle(this),
                 _root.XamlRoot?.RasterizationScale ?? 1))
         { Magnify = _settings.Effects, Animated = _settings.Effects };
+        _launchpad = new Launchpad(this, () => _settings.Apps) { Animated = _settings.Effects };
+        _launchpad.Dismissed += CloseLaunchpad;
+        _launchpad.Launched += app =>
+        {
+            CloseLaunchpad();
+            Open(app);
+        };
 
         var gradient = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
         gradient.GradientStops.Add(new GradientStop { Color = Ui.Brush(255, 28, 37, 65).Color, Offset = 0 });
@@ -71,6 +80,7 @@ public sealed partial class MainWindow : Window, IShell
         var background = new Border { Background = Ui.Clear };
         var desktopMenu = new MenuFlyout();
         desktopMenu.Items.Add(Ui.Item("Thêm web…", AddApp));
+        desktopMenu.Items.Add(Ui.Item("Mở Launchpad", OpenLaunchpad));
         desktopMenu.Items.Add(Ui.Item("Đổi hình nền", () => { _wallpaper.Next(); Save(); }));
         desktopMenu.Items.Add(Ui.Item("Cài đặt…", ShowSettings));
         background.ContextFlyout = desktopMenu;
@@ -96,7 +106,7 @@ public sealed partial class MainWindow : Window, IShell
         _dock.PointerLeft += () => _hideDock.Start();
 
         foreach (var layer in new FrameworkElement[]
-                 { _wallpaper.Image, background, _desktop, _strip.Root, _edge, _dock.Root, _effects })
+                 { _wallpaper.Image, background, _desktop, _strip.Root, _launchpad.Root, _edge, _dock.Root, _effects })
             _root.Children.Add(layer);
         Content = _root;
 
@@ -125,6 +135,7 @@ public sealed partial class MainWindow : Window, IShell
                 new(0, 0x7A, ToggleFullScreen),                  // F11
                 new(ctrlAlt, 'D', ToggleDock),
                 new(ctrlAlt, 'S', ToggleStageManager),
+                new(ctrlAlt, 'L', ToggleLaunchpad),
                 new(ctrlAlt, 'M', () => WithFocused(Minimize)),
                 new(ctrlAlt, 'W', () => WithFocused(Close)),
                 new(ctrlAlt, 'Q', () => DispatcherQueue.TryEnqueue(() => this.Close())));
@@ -238,7 +249,54 @@ public sealed partial class MainWindow : Window, IShell
         if (_closed) return;
         var running = _windows.Values.Where(w => !w.IsPopup).Select(w => w.Web.Id).ToHashSet();
         var minimized = _model.Minimized.Where(_windows.ContainsKey).Select(n => _windows[n]).ToList();
-        _dock.Rebuild(_settings.Apps, running, minimized, _model.Enabled);
+        // Like macOS: the pinned sites, then whatever else is open until its last window closes.
+        var pinned = _settings.PinnedApps();
+        var shown = pinned
+            .Concat(_settings.Apps.Where(a => running.Contains(a.Id) && !pinned.Contains(a)))
+            .ToList();
+        _dock.Rebuild(shown, running, minimized);
+    }
+
+    // ---- Launchpad ----
+
+    public void ToggleLaunchpad()
+    {
+        if (_launchpad.IsOpen) CloseLaunchpad();
+        else OpenLaunchpad();
+    }
+
+    private void OpenLaunchpad()
+    {
+        if (_closed || !_loaded || _dialogOpen || _launchpad.IsOpen) return;
+        HoldDock(true); // the Dock stays up for as long as the Launchpad is open
+        ShowDock();
+        _launchpad.Open();
+    }
+
+    private void CloseLaunchpad()
+    {
+        if (!_launchpad.IsOpen) return;
+        _launchpad.Close();
+        HoldDock(false);
+        if (!_dialogOpen) WithFocused(window => window.FocusPage());
+    }
+
+    public bool IsPinned(WebApp app) => _settings.IsPinned(app);
+
+    public void SetPinned(WebApp app, bool pinned)
+    {
+        if (!_settings.Apps.Contains(app)) return;
+        if (pinned) _settings.Pin(app);
+        else _settings.Unpin(app);
+        Save();
+        RefreshDock();
+    }
+
+    public void MovePinned(WebApp app, int delta)
+    {
+        _settings.MovePinned(app, delta);
+        Save();
+        RefreshDock();
     }
 
     // ---- Dock visibility ----
@@ -479,6 +537,7 @@ public sealed partial class MainWindow : Window, IShell
 
     public async void Open(WebApp app)
     {
+        CloseLaunchpad();
         var existing = _windows.Values
             .Where(w => w.Web.Id == app.Id && !w.IsPopup)
             .MaxBy(w => _model.ZIndex(w.Number));
@@ -486,7 +545,11 @@ public sealed partial class MainWindow : Window, IShell
         else await ChangeAsync(() => _model.Focus(existing.Number));
     }
 
-    public async void OpenNew(WebApp app) => await LaunchAsync(app);
+    public async void OpenNew(WebApp app)
+    {
+        CloseLaunchpad();
+        await LaunchAsync(app);
+    }
 
     public void Focus(WebWindow window)
     {
@@ -533,7 +596,11 @@ public sealed partial class MainWindow : Window, IShell
         _model.Minimize(window.Number);
     });
 
-    public async void Restore(WebWindow window) => await ChangeAsync(() => _model.Restore(window.Number));
+    public async void Restore(WebWindow window)
+    {
+        CloseLaunchpad();
+        await ChangeAsync(() => _model.Restore(window.Number));
+    }
 
     public void ToggleZoom(WebWindow window)
     {
@@ -636,6 +703,7 @@ public sealed partial class MainWindow : Window, IShell
     {
         Save(); // the icon's size and style are stored with the site
         Render();
+        _launchpad.Refresh();
     }
 
     private async Task DialogAsync(Func<Task> show)
@@ -664,9 +732,10 @@ public sealed partial class MainWindow : Window, IShell
         await DialogAsync(async () => edit = await Dialogs.EditAppAsync(_root.XamlRoot, AppWindow.Id, null));
         if (edit is null) return;
         if (edit.IconFile != null) await Icons.SetCustomAsync(edit.App, edit.IconFile);
-        _settings.Apps.Add(edit.App);
+        _settings.Apps.Add(edit.App); // not pinned: a new site lives in the Launchpad
         Save();
-        Open(edit.App);
+        OpenLaunchpad();
+        _launchpad.Reveal(edit.App);
     }
 
     public async void EditApp(WebApp app)
@@ -687,11 +756,18 @@ public sealed partial class MainWindow : Window, IShell
         }
         Save();
         RefreshDock();
+        _launchpad.Refresh();
     }
 
     public async void RemoveApp(WebApp app)
     {
+        var confirmed = false;
+        await DialogAsync(async () => confirmed = await Dialogs.ConfirmAsync(_root.XamlRoot,
+            $"Xóa {app.Name}?", "Web này sẽ bị xóa khỏi Launchpad và Dock, các cửa sổ của nó sẽ đóng.", "Xóa"));
+        if (!confirmed || _closed) return;
+        _settings.Unpin(app);
         _settings.Apps.Remove(app);
+        _launchpad.Refresh();
         await ChangeAsync(() =>
         {
             foreach (var window in _windows.Values.Where(w => w.Web == app).ToList()) Destroy(window);
@@ -708,7 +784,7 @@ public sealed partial class MainWindow : Window, IShell
         if (from < 0 || to < 0 || to >= _settings.Apps.Count) return;
         (_settings.Apps[from], _settings.Apps[to]) = (_settings.Apps[to], _settings.Apps[from]);
         Save();
-        RefreshDock();
+        _launchpad.Refresh();
     }
 
     public async void ShowSettings()
@@ -725,6 +801,7 @@ public sealed partial class MainWindow : Window, IShell
         ApplyScreenMode();
         _dock.Magnify = _settings.Effects;
         _dock.Animated = _settings.Effects;
+        _launchpad.Animated = _settings.Effects;
         if (wasAutoHide != _settings.DockAutoHide) _dockShown = !_settings.DockAutoHide;
         Reflow(before);
         ApplyDock();

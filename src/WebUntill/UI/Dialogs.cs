@@ -155,7 +155,7 @@ public static class Dialogs
             panel.Children.Add(child);
         panel.Children.Add(new TextBlock
         {
-            Text = $"Phiên bản {Version} · Ctrl+Alt+D: luôn hiện / tự ẩn Dock · Ctrl+Alt+S: Stage Manager\n" +
+            Text = $"Phiên bản {Version} · Ctrl+Alt+D: luôn hiện / tự ẩn Dock · Ctrl+Alt+S: Stage Manager · Ctrl+Alt+L: Launchpad\n" +
                    "Ctrl+Alt+M: thu nhỏ · Ctrl+Alt+W: đóng · Ctrl+Alt+Q: thoát",
             FontSize = 12,
             Opacity = 0.7,
@@ -226,6 +226,17 @@ public static class Dialogs
             Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, MaxWidth = 420 },
             CloseButtonText = "Đóng",
         }.ShowAsync();
+
+    public static async Task<bool> ConfirmAsync(XamlRoot root, string title, string text, string action) =>
+        await new ContentDialog
+        {
+            XamlRoot = root,
+            Title = title,
+            Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, MaxWidth = 420 },
+            PrimaryButtonText = action,
+            CloseButtonText = "Hủy",
+            DefaultButton = ContentDialogButton.Close,
+        }.ShowAsync() == ContentDialogResult.Primary;
 
     /// <summary>
     /// Offers a new release. "Cập nhật" keeps the dialog open as a progress bar while <paramref name="download"/> runs.

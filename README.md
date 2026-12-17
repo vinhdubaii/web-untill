@@ -22,16 +22,20 @@ Dữ liệu ở `%LOCALAPPDATA%\web-untill` vẫn dùng tiếp.
 | Việc | Cách làm |
 |---|---|
 | Hiện Dock (khi đang tự ẩn) | Rê chuột xuống mép dưới |
-| Thêm web | Nút **+** trên Dock |
-| Sửa, xóa, đổi vị trí web | Chuột phải vào biểu tượng |
+| Mở Launchpad | Bấm biểu tượng Launchpad trên Dock, hoặc `Ctrl+Alt+L` |
+| Thêm web | Chuột phải vào desktop → **Thêm web…** (web mới nằm trong Launchpad, chưa ghim) |
+| Ghim / bỏ ghim web trên Dock | Chuột phải vào web trong Launchpad hoặc trên Dock |
+| Sửa web | Chuột phải vào biểu tượng |
+| Xóa web | Chuột phải vào web trong Launchpad |
 | Đóng / thu nhỏ / phóng to | Ba nút đỏ, vàng, xanh |
 | Đổi nhóm (Stage Manager) | Bấm thumbnail bên trái |
 | Gộp nhóm | Chuột phải vào thumbnail |
 | Tách cửa sổ khỏi nhóm | Chuột phải vào thanh tiêu đề |
-| Cài đặt, thoát | Nút bánh răng trên Dock |
+| Cài đặt, thoát | Chuột phải vào desktop hoặc biểu tượng Launchpad → **Cài đặt…** |
+| Bật / tắt Stage Manager | Chuột phải vào biểu tượng Launchpad, trong Cài đặt, hoặc `Ctrl+Alt+S` |
 
 Phím tắt: `F11` toàn màn hình · `Ctrl+Alt+D` Dock luôn hiện / tự ẩn · `Ctrl+Alt+S` Stage Manager ·
-`Ctrl+Alt+M` thu nhỏ · `Ctrl+Alt+W` đóng · `Ctrl+Alt+Q` thoát.
+`Ctrl+Alt+L` Launchpad · `Ctrl+Alt+M` thu nhỏ · `Ctrl+Alt+W` đóng · `Ctrl+Alt+Q` thoát.
 
 **Dock** có ba kiểu hiện/ẩn như macOS (chọn trong Cài đặt):
 
@@ -47,6 +51,9 @@ cửa sổ phóng to cũng trượt theo khi Dock đổi kiểu.
 
 **Hiệu ứng:** Dock phóng to theo chuột, Magic Lamp khi thu nhỏ, Wobbly bản nhẹ khi kéo cửa sổ.
 Tắt từng cái trong Cài đặt.
+
+**Launchpad:** web đã ghim luôn nằm trên Dock. Web chưa ghim chỉ hiện trên Dock khi đang mở và
+biến mất khi đóng hết cửa sổ, giống macOS. Icon của Launchpad là file `src/WebUntill/Assets/lp.png`.
 
 **Icon:** lấy icon lớn do trang web khai báo; nếu không có thì hỏi Google Favicon (Google sẽ
 biết tên miền đó), cuối cùng là favicon của tab. Có thể tự chọn ảnh trong mục **Sửa…**.
