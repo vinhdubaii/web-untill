@@ -28,7 +28,6 @@ public sealed class Dock
         public StackPanel? Content;
         public string Stamp = "";
         public readonly CompositeTransform Zoom = new();
-        public readonly TranslateTransform Hop = new();
         public double Scale = 1, Offset, TargetScale = 1, TargetOffset;
     }
 
@@ -55,15 +54,29 @@ public sealed class Dock
     private readonly Stopwatch _clock = new();
     private double _grewLeft, _grewRight, _targetLeft, _targetRight;
     private bool _animating;
+    // Exit events are not enough: the last one can come while the pointer is still close to the Dock,
+    // and then nothing else arrives. So while it is hovered, look at where the mouse really is.
+    private readonly DispatcherTimer _watch = new() { Interval = TimeSpan.FromMilliseconds(50) };
+
+    /// <summary>The mouse has moved off the Dock and its magnified icons.</summary>
+    public event Action? PointerLeft;
 
     /// <summary>Shrinks the whole Dock when there are more icons than the screen can hold.</summary>
     public Viewbox Root { get; }
 
     public bool Magnify { get; set; } = true;
 
-    public Dock(IShell shell)
+    /// <param name="mouse">Where the mouse is in XAML root coordinates.</param>
+    public Dock(IShell shell, Func<Point?> mouse)
     {
         _shell = shell;
+        _watch.Tick += (_, _) =>
+        {
+            if (mouse() is not { } point || IsOver(point)) return;
+            _watch.Stop();
+            Relax();
+            PointerLeft?.Invoke();
+        };
         _background.RenderTransform = _widen;
         var layers = new Grid();
         layers.Children.Add(_background);
@@ -78,8 +91,8 @@ public sealed class Dock
             Margin = new Thickness(16, 0, 16, 8),
             TranslationTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(220) },
         };
+        Root.PointerEntered += (_, _) => _watch.Start();
         Root.PointerMoved += OnPointerMoved;
-        Root.PointerExited += OnPointerExited;
         Root.PointerCanceled += (_, _) => Relax();
     }
 
@@ -87,12 +100,10 @@ public sealed class Dock
     {
         Root.Translation = new Vector3(0, hidden ? (float)HiddenOffset : 0, 0);
         Root.IsHitTestVisible = !hidden;
-        if (hidden) Relax();
+        if (!hidden) return;
+        _watch.Stop();
+        Relax();
     }
-
-    /// <summary>True when the point (relative to the Dock) is on it, counting magnified icons.</summary>
-    public bool Contains(Point p) =>
-        p.X > -40 && p.Y > -40 && p.X < Root.ActualWidth + 40 && p.Y < Root.ActualHeight;
 
     public void Reserve(WebWindow window) => _reserved.Add(window);
 
@@ -171,14 +182,16 @@ public sealed class Dock
     public void Bounce(string key)
     {
         if (!_known.TryGetValue(key, out var item)) return;
-        _ = Animator.Run(item.Hop, 900, t => t,
-            t => item.Hop.Y = -20 * Math.Abs(Math.Sin(t * Math.PI * 3)) * (1 - t));
+        // The whole button hops: content moving inside it would be clipped by the button's frame.
+        _ = Animator.Run(item.Zoom, 900, t => t,
+            t => item.Zoom.TranslateY = -20 * Math.Abs(Math.Sin(t * Math.PI * 3)) * (1 - t));
     }
 
     // ---- magnification ----
 
     private void OnPointerMoved(object sender, PointerRoutedEventArgs e)
     {
+        _watch.Start();
         if (!Magnify || _shown.Count == 0) return;
         var pointer = e.GetCurrentPoint(_items).Position.X;
         var slots = _shown.Select(i =>
@@ -189,11 +202,24 @@ public sealed class Dock
         Animate();
     }
 
-    private void OnPointerExited(object sender, PointerRoutedEventArgs e)
+    // On the bar (or between it and the screen edge), or on an icon that sticks out above it.
+    private bool IsOver(Point point)
     {
-        // Exited also bubbles up from the icons while the pointer is still on the Dock.
-        if (!Contains(e.GetCurrentPoint(Root).Position)) Relax();
+        const double slack = 4;
+        var bar = OnScreen(_background);
+        if (point.X >= bar.Left - slack && point.X <= bar.Right + slack && point.Y >= bar.Top - slack)
+            return true;
+        return _shown.Any(item =>
+        {
+            var icon = OnScreen(item.Element);
+            return point.X >= icon.Left - slack && point.X <= icon.Right + slack
+                && point.Y >= icon.Top - slack && point.Y <= icon.Bottom + slack;
+        });
     }
+
+    // Includes the magnification and widening transforms.
+    private static Rect OnScreen(FrameworkElement element) => element.TransformToVisual(null)
+        .TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight));
 
     private void Relax()
     {
@@ -283,7 +309,6 @@ public sealed class Dock
             button.ContextFlyout = menu;
         }
         var item = new Item { Key = key, Element = button, Visual = visual, Dot = dot, Content = content };
-        content.RenderTransform = item.Hop;
         button.RenderTransform = item.Zoom;
         button.RenderTransformOrigin = new Point(0.5, 1); // grow upwards out of the Dock
         return item;

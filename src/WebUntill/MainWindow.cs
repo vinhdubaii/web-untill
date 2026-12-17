@@ -44,7 +44,10 @@ public sealed partial class MainWindow : Window, IShell
         _model.Enabled = _settings.StageManager;
         _wallpaper = new Wallpaper(_settings);
         _strip = new StageStrip(this);
-        _dock = new Dock(this) { Magnify = _settings.Effects };
+        _dock = new Dock(this, () => _closed
+            ? null
+            : MouseCursor.PositionIn(WinRT.Interop.WindowNative.GetWindowHandle(this),
+                _root.XamlRoot?.RasterizationScale ?? 1)) { Magnify = _settings.Effects };
 
         var gradient = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
         gradient.GradientStops.Add(new GradientStop { Color = Ui.Brush(255, 28, 37, 65).Color, Offset = 0 });
@@ -69,12 +72,7 @@ public sealed partial class MainWindow : Window, IShell
 
         _dock.Root.PointerEntered += (_, _) => ShowDock();
         _dock.Root.PointerMoved += (_, _) => _hideDock.Stop();
-        _dock.Root.PointerExited += (_, e) =>
-        {
-            // Exited also bubbles up from the icons while the pointer is still on the Dock.
-            if (_dock.Contains(e.GetCurrentPoint(_dock.Root).Position)) return;
-            _hideDock.Start();
-        };
+        _dock.PointerLeft += () => _hideDock.Start();
 
         foreach (var layer in new FrameworkElement[]
                  { _wallpaper.Image, background, _desktop, _strip.Root, edge, _dock.Root, _effects })
