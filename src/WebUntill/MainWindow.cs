@@ -16,7 +16,7 @@ public sealed partial class MainWindow : Window, IShell
 
     private readonly Grid _root = new() { RequestedTheme = ElementTheme.Dark };
     private readonly Canvas _desktop = new();
-    private readonly Canvas _effects = new() { IsHitTestVisible = false }; // Magic Lamp slices
+    private readonly Canvas _effects = new() { IsHitTestVisible = false }; // Magic Lamp, drawn above the Dock
     private readonly Wallpaper _wallpaper;
     private readonly StageStrip _strip;
     private readonly Dock _dock;
@@ -77,7 +77,7 @@ public sealed partial class MainWindow : Window, IShell
         };
 
         foreach (var layer in new FrameworkElement[]
-                 { _wallpaper.Image, background, _desktop, _strip.Root, _effects, edge, _dock.Root })
+                 { _wallpaper.Image, background, _desktop, _strip.Root, edge, _dock.Root, _effects })
             _root.Children.Add(layer);
         Content = _root;
 
@@ -110,6 +110,7 @@ public sealed partial class MainWindow : Window, IShell
                 new(ctrlAlt, 'W', () => WithFocused(Close)),
                 new(ctrlAlt, 'Q', () => DispatcherQueue.TryEnqueue(() => this.Close())));
             _housekeeping.Start();
+            if (Lamp) MagicLamp.Warm();
             Render();
             _hideDock.Interval = TimeSpan.FromSeconds(3);
             _hideDock.Start();
@@ -259,6 +260,11 @@ public sealed partial class MainWindow : Window, IShell
             var docked = _model.Minimized
                 .ToDictionary(n => n, n => _dock.BoundsOf("win:" + n, _desktop));
             change();
+            // A window about to fly out of the Dock keeps its slot there until it has landed.
+            foreach (var (number, slot) in docked)
+                if (Lamp && slot != null && _model.IsVisible(number)
+                    && _windows.TryGetValue(number, out var back) && back.Snapshot != null)
+                    _dock.Reserve(back);
             var leaving = before.Where(n => !_model.IsVisible(n) && _windows.ContainsKey(n))
                 .Select(n => _windows[n]).ToList();
 
@@ -285,7 +291,11 @@ public sealed partial class MainWindow : Window, IShell
                 var from = docked.GetValueOrDefault(window.Number);
                 if (!_settings.Effects) continue;
                 if (from is { } slot && Lamp && window.Snapshot is { } picture)
+                {
                     await RestoreWithLampAsync(window, picture, slot);
+                    _dock.Release(window);
+                    RefreshDock(); // now the Dock can close the gap
+                }
                 else if (from is null && existed.Contains(window.Number))
                     _ = SlideInAsync(window);
                 else
@@ -300,6 +310,7 @@ public sealed partial class MainWindow : Window, IShell
         catch (Exception ex)
         {
             Log.Error("window change", ex);
+            _dock.ReleaseAll();
             foreach (var window in _windows.Values) window.ResetMotion();
             Render();
         }
@@ -313,19 +324,24 @@ public sealed partial class MainWindow : Window, IShell
 
     private async Task LeaveAsync(IReadOnlyList<WebWindow> leaving)
     {
-        var poured = leaving.Where(w => Lamp && w.Snapshot != null && _model.IsMinimized(w.Number)).ToList();
-        if (poured.Count > 0)
+        var lamped = leaving.Where(w => Lamp && w.Snapshot != null && _model.IsMinimized(w.Number)).ToList();
+        var poured = new List<WebWindow>(); // those the lamp really animated; the rest just fade
+        if (lamped.Count > 0)
         {
+            foreach (var window in lamped) _dock.Reserve(window); // the slot fills when the window lands
             RefreshDock(); // the minimized item has to exist before we can aim at it
             HoldDock(true);
             ShowDock();
             try
             {
-                foreach (var window in poured)
+                foreach (var window in lamped)
                 {
-                    if (_dock.BoundsOf("win:" + window.Number, _desktop) is not { } slot) continue;
-                    await MagicLamp.RunAsync(_effects, window.Snapshot!, DisplayedBounds(window), slot,
-                        restoring: false, () => window.Visibility = Visibility.Collapsed);
+                    if (_dock.BoundsOf("win:" + window.Number, _desktop) is { } slot
+                        && await MagicLamp.RunAsync(_effects, window.Snapshot!, DisplayedBounds(window), slot,
+                            restoring: false, () => window.Visibility = Visibility.Collapsed))
+                        poured.Add(window);
+                    _dock.Release(window);
+                    RefreshDock();
                 }
             }
             finally

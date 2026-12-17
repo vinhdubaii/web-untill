@@ -4,6 +4,8 @@ public static class Ease
 {
     public static double OutCubic(double t) => 1 - Math.Pow(1 - t, 3);
     public static double Smooth(double t) => t * t * (3 - 2 * t);
+    /// <summary>Half a cosine wave: slow, fast, slow.</summary>
+    public static double Cosine(double t) => (1 - Math.Cos(Math.PI * t)) / 2;
     /// <summary>Overshoots a little before settling.</summary>
     public static double OutBack(double t)
     {
@@ -54,31 +56,42 @@ public static class DockMath
     }
 }
 
-/// <summary>Shape of the Magic Lamp effect: a window poured into a Dock icon.</summary>
+/// <summary>
+/// Shape of the Magic Lamp effect: a window poured into a Dock slot.
+/// UI/Genie.hlsl draws it pixel by pixel; the side curve there must match <see cref="Sides"/>.
+/// </summary>
 public static class Genie
 {
-    /// <summary>
-    /// Where the horizontal slice between <paramref name="v0"/> and <paramref name="v1"/>
-    /// (fractions of the window height) is at time <paramref name="t"/>.
-    /// </summary>
-    public static Bounds Slice(Bounds window, Bounds icon, double t, double v0, double v1)
+    private const double BendEnd = 0.35;    // the sides have finished bending into a funnel
+    private const double SlideStart = 0.25; // the window starts down, slightly before that
+    private const double FadeStart = 0.75;
+    private const double EndOpacity = 0.15;
+
+    /// <summary>The poured window at one moment. <c>Pinch</c> is how far the sides have bent.</summary>
+    public readonly record struct Frame(double Top, double Bottom, double Pinch, double Opacity);
+
+    public static Frame At(Bounds window, Bounds slot, double t)
     {
-        var squeeze = Ease.Smooth(Math.Clamp(t / 0.5, 0, 1));
-        var slide = Math.Clamp((t - 0.2) / 0.8, 0, 1);
-        slide *= slide;
-
-        var top = Ease.Lerp(window.Y, icon.Y, slide);
-        var bottom = Ease.Lerp(window.Y + window.Height, icon.Y + icon.Height, squeeze);
-        var y0 = Ease.Lerp(top, bottom, v0);
-        var y1 = Ease.Lerp(top, bottom, v1);
-
-        // The funnel: slices nearer the Dock are pulled in harder.
-        var depth = ((y0 + y1) / 2 - window.Y) / Math.Max(1, icon.Y - window.Y);
-        var pull = squeeze * Ease.Smooth(Math.Clamp(depth, 0, 1));
-        var left = Ease.Lerp(window.X, icon.X, pull);
-        var right = Ease.Lerp(window.X + window.Width, icon.X + icon.Width, pull);
-        return new Bounds(left, y0, Math.Max(1, right - left), Math.Max(0.1, y1 - y0));
+        var pinch = Ease.Cosine(Phase(t, 0, BendEnd));
+        var slide = Ease.Cosine(Phase(t, SlideStart, 1));
+        return new Frame(
+            Ease.Lerp(window.Y, slot.Y, slide),
+            Ease.Lerp(window.Y + window.Height, slot.Y + slot.Height, pinch),
+            pinch,
+            Ease.Lerp(1, EndOpacity, Phase(t, FadeStart, 1)));
     }
+
+    /// <summary>Left and right side of the funnel at screen height <paramref name="y"/>.</summary>
+    public static (double Left, double Right) Sides(Bounds window, Bounds slot, double pinch, double y)
+    {
+        // An S-curve from the window's width at its top edge to the slot's width at the Dock.
+        var depth = Math.Clamp((y - window.Y) / Math.Max(1, slot.Y - window.Y), 0, 1);
+        var pull = pinch * Ease.Cosine(depth);
+        return (Ease.Lerp(window.X, slot.X, pull),
+            Ease.Lerp(window.X + window.Width, slot.X + slot.Width, pull));
+    }
+
+    private static double Phase(double t, double from, double to) => Math.Clamp((t - from) / (to - from), 0, 1);
 }
 
 /// <summary>Damped spring, used for the wobble while dragging.</summary>

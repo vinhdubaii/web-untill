@@ -35,6 +35,9 @@ public sealed class Dock
     private readonly IShell _shell;
     private readonly Dictionary<string, Item> _known = new();
     private List<Item> _shown = new();
+    // Windows flying into or out of their slot: it stays open, but empty, until they land.
+    private readonly HashSet<WebWindow> _reserved = new();
+    private List<WebWindow> _windows = new(); // the window slots as last shown
     private readonly StackPanel _items = new()
     {
         Orientation = Orientation.Horizontal,
@@ -91,6 +94,12 @@ public sealed class Dock
     public bool Contains(Point p) =>
         p.X > -40 && p.Y > -40 && p.X < Root.ActualWidth + 40 && p.Y < Root.ActualHeight;
 
+    public void Reserve(WebWindow window) => _reserved.Add(window);
+
+    public void Release(WebWindow window) => _reserved.Remove(window);
+
+    public void ReleaseAll() => _reserved.Clear();
+
     // Items are reused between updates so that hover and bounce animations survive.
     public void Rebuild(IReadOnlyList<WebApp> apps, ISet<string> running,
         IReadOnlyList<WebWindow> minimized, bool stageManager)
@@ -108,15 +117,24 @@ public sealed class Dock
         Update(add, "Thêm web", "add", () => Glyph("\uE710"), false);
         wanted.Add(add);
 
-        if (minimized.Count > 0)
+        // A window on its way out of the Dock keeps its old place until it has landed.
+        var slots = minimized.ToList();
+        foreach (var window in _windows.Where(w => _reserved.Contains(w) && !slots.Contains(w)))
+            slots.Insert(Math.Min(_windows.IndexOf(window), slots.Count), window);
+        _windows = slots;
+
+        if (slots.Count > 0)
         {
             wanted.Add(Get("sep:windows", () => Separator("sep:windows")));
-            foreach (var window in minimized)
+            foreach (var window in slots)
             {
                 var key = "win:" + window.Number;
                 var item = Get(key, () => Entry(key, () => _shell.Restore(window), WindowMenu(window)));
                 var stamp = $"{window.Thumbnail?.GetHashCode()}|{Icons.Stamp(window.Web)}";
                 Update(item, window.Title, stamp, () => Preview(window), false);
+                var reserved = _reserved.Contains(window);
+                item.Element.Opacity = reserved ? 0 : 1;
+                item.Element.IsHitTestVisible = !reserved;
                 wanted.Add(item);
             }
         }

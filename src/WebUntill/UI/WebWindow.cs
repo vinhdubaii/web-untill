@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -247,7 +248,11 @@ public sealed partial class WebWindow : Grid
         try
         {
             var stream = new InMemoryRandomAccessStream();
-            var capture = core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Jpeg, stream).AsTask();
+            // PNG keeps small text sharp in Magic Lamp; a thumbnail alone is fine with the faster JPEG.
+            var format = fullSize
+                ? CoreWebView2CapturePreviewImageFormat.Png
+                : CoreWebView2CapturePreviewImageFormat.Jpeg;
+            var capture = core.CapturePreviewAsync(format, stream).AsTask();
             if (await Task.WhenAny(capture, Task.Delay(800)) != capture) return;
             await capture;
 
@@ -257,13 +262,14 @@ public sealed partial class WebWindow : Grid
             Thumbnail = thumbnail;
 
             if (!fullSize) return;
-            var body = new BitmapImage();
-            var copy = stream.CloneStream();
-            copy.Seek(0);
-            await body.SetSourceAsync(copy);
+            var page = new byte[stream.Size];
+            stream.Seek(0);
+            await stream.ReadAsync(page.AsBuffer(), (uint)page.Length, InputStreamOptions.None);
             var title = new RenderTargetBitmap();
             await title.RenderAsync(_titleBar);
-            Snapshot = new WindowSnapshot(title, body, _titleRow.Height.Value);
+            var pixels = await title.GetPixelsAsync();
+            Snapshot = new WindowSnapshot(pixels.ToArray(), title.PixelWidth, title.PixelHeight,
+                _titleRow.Height.Value, page);
         }
         catch (Exception ex)
         {

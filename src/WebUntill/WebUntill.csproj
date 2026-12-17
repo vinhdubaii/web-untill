@@ -23,5 +23,11 @@
   <ItemGroup>
     <!-- WebView2 and the Windows SDK build tools come in as dependencies of this package. -->
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.0" />
+    <!-- GPU drawing for the Magic Lamp pixel shader. -->
+    <PackageReference Include="Microsoft.Graphics.Win2D" Version="1.4.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Compiled when the app runs, see Platform/ShaderCompiler.cs. -->
+    <EmbeddedResource Include="UI/Genie.hlsl" LogicalName="Genie.hlsl" />
   </ItemGroup>
 </Project>

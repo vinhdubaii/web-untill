@@ -83,14 +83,18 @@ for (var i = 1; i < slots.Count; i++)
 
 // Magic Lamp
 var win = new Bounds(100, 50, 800, 600);
-var icon = new Bounds(900, 1000, 46, 46);
-Check(Genie.Slice(win, icon, 0, 0, 1) == win, "lamp starts as the window");
-var end = Genie.Slice(win, icon, 1, 0, 1);
-Check(Math.Abs(end.X - icon.X) < 1e-6 && Math.Abs(end.Y - icon.Y) < 1e-6
-      && Math.Abs(end.Width - 46) < 1e-6 && Math.Abs(end.Height - 46) < 1e-6, "lamp ends in the icon");
-var half = Enumerable.Range(0, 10).Select(i => Genie.Slice(win, icon, 0.5, i / 10.0, (i + 1) / 10.0)).ToList();
-Check(half.Zip(half.Skip(1)).All(p => p.Second.Width <= p.First.Width + 1e-6
-      && Math.Abs(p.First.Y + p.First.Height - p.Second.Y) < 1e-6), "lamp is a gapless funnel");
+var slot = new Bounds(900, 1000, 72, 46);
+bool Near(double a, double b) => Math.Abs(a - b) < 1e-6;
+Check(Genie.At(win, slot, 0) == new Genie.Frame(50, 650, 0, 1), "lamp starts as the window");
+var end = Genie.At(win, slot, 1);
+var (endLeft, endRight) = Genie.Sides(win, slot, end.Pinch, end.Top);
+Check(Near(end.Top, 1000) && Near(end.Bottom, 1046) && Near(endLeft, 900) && Near(endRight, 972)
+      && Near(end.Opacity, 0.15), "lamp ends in the slot");
+Check(Genie.At(win, slot, 0.3).Top - win.Y < 20, "the top edge waits while the sides bend");
+Check(Genie.At(win, slot, 0.75).Opacity == 1, "opaque until the last quarter");
+var widths = Enumerable.Range(0, 21).Select(i => Genie.Sides(win, slot, 1, win.Y + i * 47.5))
+    .Select(s => s.Right - s.Left).ToList();
+Check(widths.Zip(widths.Skip(1)).All(p => p.Second <= p.First + 1e-6), "funnel only narrows downwards");
 
 // Wobble spring
 var spring = new Spring { Value = 6 };
