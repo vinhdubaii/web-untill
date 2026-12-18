@@ -34,9 +34,27 @@ Dữ liệu ở `%LOCALAPPDATA%\web-untill` vẫn dùng tiếp.
 | Cài đặt, thoát | Chuột phải vào desktop hoặc biểu tượng Launchpad → **Cài đặt…** |
 | Bật / tắt Stage Manager | Chuột phải vào biểu tượng Launchpad, trong Cài đặt, hoặc `Ctrl+Alt+S` |
 | Mở Finder | Bấm biểu tượng Finder (đầu Dock), hoặc `Ctrl+Alt+F` |
+| Mission Control | `Ctrl+Alt+↑`, menu **View → Mission Control**, hoặc bấm chip `1/3` trên thanh trên cùng |
+| Chuyển Desktop (Spaces) | `Ctrl+Alt+←` / `→`, `Ctrl+Alt+1…9`, hoặc bấm Desktop trong Mission Control |
+| Chuyển cửa sổ sang Desktop khác | Kéo thẻ cửa sổ thả lên Desktop trong Mission Control, hoặc chuột phải thanh tiêu đề → **Chuyển sang Desktop** |
 
 Phím tắt: `F11` toàn màn hình · `Ctrl+Alt+D` Dock luôn hiện / tự ẩn · `Ctrl+Alt+S` Stage Manager ·
-`Ctrl+Alt+L` Launchpad · `Ctrl+Alt+F` Finder · `Ctrl+Alt+M` thu nhỏ · `Ctrl+Alt+W` đóng · `Ctrl+Alt+Q` thoát.
+`Ctrl+Alt+L` Launchpad · `Ctrl+Alt+F` Finder · `Ctrl+Alt+M` thu nhỏ · `Ctrl+Alt+W` đóng · `Ctrl+Alt+Q` thoát ·
+`Ctrl+Alt+↑` Mission Control · `Ctrl+Alt+←/→` và `Ctrl+Alt+1…9` chuyển Desktop.
+
+**Thanh trên cùng** (luôn hiện, không ẩn theo trang toàn màn hình), giống thanh menu của macOS:
+
+- Bên trái: menu hệ thống (Giới thiệu, Cài đặt, Kiểm tra cập nhật, Đổi hình nền, Thoát), tên cửa sổ đang chọn và các menu
+  **File / Edit / View**. Menu chỉ có những việc của một trình duyệt web: thêm web, cửa sổ mới, sao chép địa chỉ trang,
+  mở bằng trình duyệt mặc định, hoàn tác / cắt / sao chép / dán / chọn tất cả (gửi phím vào trang), quay lại / tiến tới /
+  tải lại, cùng các công tắc Stage Manager, Dock tự ẩn, toàn màn hình.
+- Bên phải: số Desktop (khi có từ 2 Desktop), **âm lượng** (chỉnh được, tắt tiếng), **Wi-Fi** (bật / tắt, xem mạng đang dùng,
+  mở cài đặt mạng), **pin** (chỉ hiển thị, tự ẩn trên PC không có pin), trung tâm điều khiển và đồng hồ có lịch.
+
+**Desktop (Spaces):** mỗi Desktop có cửa sổ và nhóm Stage Manager riêng; chuyển Desktop có hiệu ứng trượt ngang.
+Mission Control hiện các Desktop thành hàng hình nhỏ ở trên (bấm **+** để thêm, rê chuột vào để thấy nút xóa), cửa sổ của
+Desktop đang mở trải bên dưới. Xóa một Desktop thì cửa sổ của nó chuyển sang Desktop bên cạnh. Số Desktop được nhớ lần sau;
+cửa sổ thì không (như cách app vẫn mở lại từ đầu). Bấm biểu tượng một web đang mở ở Desktop khác sẽ nhảy sang Desktop đó.
 
 **Dock** có ba kiểu hiện/ẩn như macOS (chọn trong Cài đặt):
 

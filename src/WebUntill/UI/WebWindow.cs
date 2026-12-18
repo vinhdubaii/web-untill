@@ -230,6 +230,62 @@ public sealed partial class WebWindow : DesktopWindow
 
     public override void FocusContent() => _view.Focus(FocusState.Programmatic);
 
+    // ---- commands for the menu bar ----
+
+    public bool CanGoBack => Core is { CanGoBack: true };
+    public bool CanGoForward => Core is { CanGoForward: true };
+
+    public void GoBack()
+    {
+        if (Core is { CanGoBack: true } core) core.GoBack();
+    }
+
+    public void GoForward()
+    {
+        if (Core is { CanGoForward: true } core) core.GoForward();
+    }
+
+    public void Reload() => Core?.Reload();
+
+    public void GoHome() => Core?.Navigate(Web.Url);
+
+    public void CopyAddress()
+    {
+        if (Core is not { } core) return;
+        try
+        {
+            var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            data.SetText(core.Source);
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("copy address", ex); // another program may be holding the clipboard
+        }
+    }
+
+    public async void OpenInBrowser()
+    {
+        try
+        {
+            if (Core is { } core && Uri.TryCreate(core.Source, UriKind.Absolute, out var address)
+                && address.Scheme is "http" or "https")
+                await Windows.System.Launcher.LaunchUriAsync(address);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("open in browser", ex);
+        }
+    }
+
+    /// <summary>Presses Ctrl plus <paramref name="key"/> inside the page, for Cut, Copy, Paste and so on.</summary>
+    public async void PressControl(ushort key)
+    {
+        FocusContent();
+        await Task.Delay(90); // the page needs a moment to take the keyboard back from the menu
+        if (!_closed) KeyInput.Chord(KeyInput.Control, key);
+    }
+
     public override FrameworkElement CreateIcon(double size) => Icons.Create(Web, size);
 
     public override void SetFocused(bool focused)
@@ -275,6 +331,17 @@ public sealed partial class WebWindow : DesktopWindow
     {
         var menu = new MenuFlyout();
         menu.Items.Add(Ui.Item("Tách thành nhóm riêng", () => Shell.Detach(this), Shell.CanDetach(this)));
+        if (Shell.SpaceCount > 1)
+        {
+            var move = new MenuFlyoutSubItem { Text = "Chuyển sang Desktop" };
+            var here = Shell.SpaceOf(this);
+            for (var i = 0; i < Shell.SpaceCount; i++)
+            {
+                var target = i;
+                move.Items.Add(Ui.Item($"Desktop {i + 1}", () => Shell.MoveToSpace(this, target), target != here));
+            }
+            menu.Items.Add(move);
+        }
         menu.Items.Add(Ui.Item("Thu nhỏ", () => Shell.Minimize(this)));
         menu.Items.Add(Ui.Item("Đóng", () => Shell.Close(this)));
         menu.ShowAt(_titleBar, e.GetPosition(_titleBar));

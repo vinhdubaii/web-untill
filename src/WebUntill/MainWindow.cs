@@ -11,7 +11,7 @@ public sealed partial class MainWindow : Window, IShell
 {
     private readonly SettingsStore _store = new(AppPaths.Settings);
     private readonly Settings _settings;
-    private readonly StageModel _model = new();
+    private readonly SpaceModel _spaces;
     private readonly Dictionary<int, DesktopWindow> _windows = new();
 
     private readonly Grid _root = new() { RequestedTheme = ElementTheme.Dark };
@@ -21,6 +21,8 @@ public sealed partial class MainWindow : Window, IShell
     private readonly StageStrip _strip;
     private readonly Dock _dock;
     private readonly Launchpad _launchpad;
+    private readonly TopBar _bar;
+    private readonly MissionControl _mission;
 
     // Window changes are serialized because thumbnails are captured asynchronously.
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -46,6 +48,9 @@ public sealed partial class MainWindow : Window, IShell
     private bool _dialogOpen;
     private bool _loaded;
     private bool _closed;
+    private bool _missionBusy;
+    // Windows of the Space that is being left. They stay on screen until they have slid away.
+    private IReadOnlyCollection<DesktopWindow>? _keep;
 
     public UIElement Surface => _desktop;
     public IntPtr Handle => WinRT.Interop.WindowNative.GetWindowHandle(this);
@@ -62,14 +67,16 @@ public sealed partial class MainWindow : Window, IShell
         }
     }
     public bool Wobbly => _settings.Effects && _settings.Wobbly;
-    public bool StageManagerOn => _model.Enabled;
+    public bool StageManagerOn => _spaces.StageManager;
+    /// <summary>Stage Manager groups of the Space that is showing.</summary>
+    private StageModel Stage => _spaces.Stage;
     private bool Lamp => _settings.Effects && _settings.MagicLamp;
 
     public MainWindow()
     {
         Title = "web-untill";
         _settings = _store.Load();
-        _model.Enabled = _settings.StageManager;
+        _spaces = new SpaceModel(_settings.SpaceCount, _settings.StageManager);
         _wallpaper = new Wallpaper(_settings);
         _strip = new StageStrip(this);
         _dock = new Dock(this, () => _closed
@@ -84,6 +91,9 @@ public sealed partial class MainWindow : Window, IShell
             CloseLaunchpad();
             Open(app);
         };
+        _bar = new TopBar(this);
+        _mission = new MissionControl(this, MissionSpaces) { Animated = _settings.Effects };
+        _mission.Dismissed += CloseMission;
 
         var gradient = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
         gradient.GradientStops.Add(new GradientStop { Color = Ui.Brush(255, 28, 37, 65).Color, Offset = 0 });
@@ -94,6 +104,7 @@ public sealed partial class MainWindow : Window, IShell
         var desktopMenu = new MenuFlyout();
         desktopMenu.Items.Add(Ui.Item("Thêm web…", AddApp));
         desktopMenu.Items.Add(Ui.Item("Mở Launchpad", OpenLaunchpad));
+        desktopMenu.Items.Add(Ui.Item("Mission Control", ToggleMissionControl));
         desktopMenu.Items.Add(Ui.Item("Đổi hình nền", () => { _wallpaper.Next(); Save(); }));
         desktopMenu.Items.Add(Ui.Item("Cài đặt…", ShowSettings));
         background.ContextFlyout = desktopMenu;
@@ -118,8 +129,17 @@ public sealed partial class MainWindow : Window, IShell
         _dock.Root.PointerMoved += (_, _) => _hideDock.Stop();
         _dock.PointerLeft += () => _hideDock.Start();
 
+        // The top bar takes the first rows of the screen; everything that works in desktop coordinates sits below it.
+        var belowBar = new Thickness(0, TopBar.Height, 0, 0);
+        _desktop.Margin = belowBar;
+        _effects.Margin = belowBar;
+        _strip.Root.Margin = belowBar;
+        _mission.Root.Margin = belowBar;
         foreach (var layer in new FrameworkElement[]
-                 { _wallpaper.Image, background, _desktop, _strip.Root, _launchpad.Root, _edge, _dock.Root, _effects })
+                 {
+                     _wallpaper.Image, background, _desktop, _strip.Root, _mission.Root, _launchpad.Root,
+                     _edge, _dock.Root, _effects, _bar.Root,
+                 })
             _root.Children.Add(layer);
         Content = _root;
 
@@ -144,7 +164,8 @@ public sealed partial class MainWindow : Window, IShell
         {
             ApplyScreenMode();
             const uint ctrlAlt = Hotkeys.CtrlAlt;
-            _hotkeys = new Hotkeys(WinRT.Interop.WindowNative.GetWindowHandle(this),
+            var keys = new List<Hotkeys.Key>
+            {
                 new(0, 0x7A, ToggleFullScreen),                  // F11
                 new(ctrlAlt, 'D', ToggleDock),
                 new(ctrlAlt, 'S', ToggleStageManager),
@@ -152,7 +173,18 @@ public sealed partial class MainWindow : Window, IShell
                 new(ctrlAlt, 'F', OpenFinder),
                 new(ctrlAlt, 'M', () => WithFocused(Minimize)),
                 new(ctrlAlt, 'W', () => WithFocused(Close)),
-                new(ctrlAlt, 'Q', () => DispatcherQueue.TryEnqueue(() => this.Close())));
+                new(ctrlAlt, 'Q', () => DispatcherQueue.TryEnqueue(() => this.Close())),
+                new(ctrlAlt, 0x26, ToggleMissionControl),        // Up
+                new(ctrlAlt, 0x25, () => SwitchSpaceBy(-1)),     // Left
+                new(ctrlAlt, 0x27, () => SwitchSpaceBy(1)),      // Right
+            };
+            for (var n = 1; n <= 9; n++)
+            {
+                var index = n - 1;
+                keys.Add(new(ctrlAlt, (uint)('0' + n), () => SwitchSpace(index))); // Ctrl+Alt+1 to 9
+            }
+            _hotkeys = new Hotkeys(WinRT.Interop.WindowNative.GetWindowHandle(this), keys.ToArray());
+            _bar.Start();
             _housekeeping.Start();
             if (Lamp) MagicLamp.Warm();
             Render();
@@ -174,6 +206,7 @@ public sealed partial class MainWindow : Window, IShell
         _hideDock.Stop();
         _push.Stop();
         _housekeeping.Stop();
+        _bar.Stop();
         _wallpaper.Stop();
         _hotkeys?.Dispose();
         Save();
@@ -191,7 +224,7 @@ public sealed partial class MainWindow : Window, IShell
     // ---- layout ----
 
     private DesktopWindow? ContentFullScreen =>
-        _windows.Values.FirstOrDefault(w => w.IsContentFullScreen && _model.IsVisible(w.Number));
+        _windows.Values.FirstOrDefault(w => w.IsContentFullScreen && Stage.IsVisible(w.Number));
 
     private double StripInset => _strip.Root.Visibility == Visibility.Visible ? StageStrip.Width : 0;
 
@@ -219,9 +252,9 @@ public sealed partial class MainWindow : Window, IShell
     {
         if (_closed || !_loaded) return;
 
-        var stages = _model.Inactive
+        var stages = Stage.Inactive
             .Select(s => (s.Id, (IReadOnlyList<DesktopWindow>)s.Windows
-                .OrderBy(_model.ZIndex).Where(_windows.ContainsKey).Select(n => _windows[n]).ToList()))
+                .OrderBy(Stage.ZIndex).Where(_windows.ContainsKey).Select(n => _windows[n]).ToList()))
             .ToList();
         _strip.Rebuild(stages);
         _strip.Root.Visibility = stages.Count > 0 && ContentFullScreen is null
@@ -230,7 +263,8 @@ public sealed partial class MainWindow : Window, IShell
 
         foreach (var window in _windows.Values)
         {
-            if (_model.IsVisible(window.Number))
+            if (_keep?.Contains(window) == true) continue; // sliding out to another Space: left as it is
+            if (Stage.IsVisible(window.Number))
             {
                 window.HiddenSince = null;
                 Place(window);
@@ -246,23 +280,25 @@ public sealed partial class MainWindow : Window, IShell
         RenderOrder();
         RefreshDock();
         ApplyDock();
+        if (_mission.IsOpen) _mission.Refresh();
     }
 
     private void RenderOrder()
     {
-        var focused = _model.Focused;
+        var focused = Stage.Focused;
         foreach (var window in _windows.Values)
         {
-            Canvas.SetZIndex(window, window.IsContentFullScreen ? 100_000 : _model.ZIndex(window.Number));
+            Canvas.SetZIndex(window, window.IsContentFullScreen ? 100_000 : Stage.ZIndex(window.Number));
             window.SetFocused(window.Number == focused);
         }
+        _bar.Refresh();
     }
 
     private void RefreshDock()
     {
         if (_closed) return;
         var running = _windows.Values.Where(w => w is not WebWindow { IsPopup: true }).Select(w => w.DockKey).ToHashSet();
-        var minimized = _model.Minimized.Where(_windows.ContainsKey).Select(n => _windows[n]).ToList();
+        var minimized = Stage.Minimized.Where(_windows.ContainsKey).Select(n => _windows[n]).ToList();
         // Like macOS: the pinned sites, then whatever else is open until its last window closes.
         var pinned = _settings.PinnedApps();
         var shown = pinned
@@ -282,6 +318,7 @@ public sealed partial class MainWindow : Window, IShell
     private void OpenLaunchpad()
     {
         if (_closed || !_loaded || _dialogOpen || _launchpad.IsOpen) return;
+        CloseMission();
         HoldDock(true); // the Dock stays up for as long as the Launchpad is open
         ShowDock();
         _launchpad.Open();
@@ -324,7 +361,7 @@ public sealed partial class MainWindow : Window, IShell
     }
 
     // Ctrl+Alt+D switches between Always Show and Auto-hide, like Option+Command+D on a Mac.
-    private void ToggleDock()
+    public void ToggleDock()
     {
         _hideDock.Stop();
         Reflow(() =>
@@ -368,28 +405,28 @@ public sealed partial class MainWindow : Window, IShell
         {
             if (_closed) return;
             var existed = _windows.Keys.ToHashSet();
-            var before = _model.Visible.ToList();
+            var before = Stage.Visible.ToList();
             // Dock places of minimized windows, needed before they leave the Dock.
-            var docked = _model.Minimized
+            var docked = Stage.Minimized
                 .ToDictionary(n => n, n => _dock.BoundsOf("win:" + n, _desktop));
             change();
             // A window about to fly out of the Dock keeps its slot there until it has landed.
             foreach (var (number, slot) in docked)
-                if (Lamp && slot != null && _model.IsVisible(number)
+                if (Lamp && slot != null && Stage.IsVisible(number)
                     && _windows.TryGetValue(number, out var back) && back.Snapshot != null)
                     _dock.Reserve(back);
-            var leaving = before.Where(n => !_model.IsVisible(n) && _windows.ContainsKey(n))
+            var leaving = before.Where(n => !Stage.IsVisible(n) && _windows.ContainsKey(n))
                 .Select(n => _windows[n]).ToList();
 
             // The screen still shows the old state here, so whatever is leaving can be captured.
             foreach (var window in leaving)
             {
                 window.ResetMotion();
-                await window.CaptureAsync(Lamp && _model.IsMinimized(window.Number));
+                await window.CaptureAsync(Lamp && Stage.IsMinimized(window.Number));
             }
             if (_settings.Effects) await LeaveAsync(leaving);
 
-            var entering = _model.Visible.Where(n => !before.Contains(n) && _windows.ContainsKey(n))
+            var entering = Stage.Visible.Where(n => !before.Contains(n) && _windows.ContainsKey(n))
                 .Select(n => _windows[n]).ToList();
             foreach (var window in entering)
             {
@@ -416,7 +453,7 @@ public sealed partial class MainWindow : Window, IShell
             }
             foreach (var window in entering) window.Snapshot = null;
 
-            if (!_dialogOpen && _model.Focused is int focused && !before.Contains(focused)
+            if (!_dialogOpen && Stage.Focused is int focused && !before.Contains(focused)
                 && _windows.TryGetValue(focused, out var active))
                 active.FocusContent();
         }
@@ -437,7 +474,7 @@ public sealed partial class MainWindow : Window, IShell
 
     private async Task LeaveAsync(IReadOnlyList<DesktopWindow> leaving)
     {
-        var lamped = leaving.Where(w => Lamp && w.Snapshot != null && _model.IsMinimized(w.Number)).ToList();
+        var lamped = leaving.Where(w => Lamp && w.Snapshot != null && Stage.IsMinimized(w.Number)).ToList();
         var poured = new List<DesktopWindow>(); // those the lamp really animated; the rest just fade
         if (lamped.Count > 0)
         {
@@ -464,7 +501,7 @@ public sealed partial class MainWindow : Window, IShell
         }
         await Task.WhenAll(leaving.Except(poured).Select(window =>
         {
-            var minimized = _model.IsMinimized(window.Number);
+            var minimized = Stage.IsMinimized(window.Number);
             return Animator.Run(window, 170, Ease.Smooth, t =>
             {
                 window.Opacity = 1 - t;
@@ -534,7 +571,7 @@ public sealed partial class MainWindow : Window, IShell
         {
             _windows[window.Number] = window;
             _desktop.Children.Add(window);
-            _model.Add(window.Number, opener?.Number);
+            _spaces.AddWindow(window.Number, opener?.Number);
         });
         // A popup is navigated by WebView2 itself once it is handed back to the opener.
         await window.StartAsync(opener is null ? app.Url : null);
@@ -552,11 +589,10 @@ public sealed partial class MainWindow : Window, IShell
     public async void Open(WebApp app)
     {
         CloseLaunchpad();
-        var existing = _windows.Values.OfType<WebWindow>()
-            .Where(w => w.Web.Id == app.Id && !w.IsPopup)
-            .MaxBy(w => _model.ZIndex(w.Number));
+        CloseMission();
+        var existing = FindWindow<WebWindow>(w => w.Web.Id == app.Id && !w.IsPopup);
         if (existing is null) await LaunchAsync(app);
-        else await ChangeAsync(() => _model.Focus(existing.Number));
+        else await RevealAsync(existing);
     }
 
     // ---- Finder and documents ----
@@ -579,7 +615,7 @@ public sealed partial class MainWindow : Window, IShell
         {
             _windows[window.Number] = window;
             _desktop.Children.Add(window);
-            _model.Add(window.Number);
+            _spaces.AddWindow(window.Number);
         });
         window.Start();
     }
@@ -587,14 +623,16 @@ public sealed partial class MainWindow : Window, IShell
     public async void OpenFinder()
     {
         CloseLaunchpad();
-        var existing = _windows.Values.OfType<FinderWindow>().MaxBy(w => _model.ZIndex(w.Number));
+        CloseMission();
+        var existing = FindWindow<FinderWindow>(_ => true);
         if (existing is null) await LaunchFinderAsync();
-        else await ChangeAsync(() => _model.Focus(existing.Number));
+        else await RevealAsync(existing);
     }
 
     public async void OpenFinderNew()
     {
         CloseLaunchpad();
+        CloseMission();
         await LaunchFinderAsync();
     }
 
@@ -603,12 +641,10 @@ public sealed partial class MainWindow : Window, IShell
     public async void OpenDocument(GoogleDoc doc)
     {
         if (_closed || !GoogleShortcut.IsAllowed(doc.Url)) return;
-        var existing = _windows.Values.OfType<WebWindow>()
-            .Where(w => w.Web.Transient && w.Web.Url == doc.Url && !w.IsPopup)
-            .MaxBy(w => _model.ZIndex(w.Number));
+        var existing = FindWindow<WebWindow>(w => w.Web.Transient && w.Web.Url == doc.Url && !w.IsPopup);
         if (existing != null)
         {
-            await ChangeAsync(() => _model.Focus(existing.Number));
+            await RevealAsync(existing);
             return;
         }
         await CreateWindowAsync(new WebApp { Name = doc.Title, Url = doc.Url, Transient = true }, null);
@@ -617,24 +653,25 @@ public sealed partial class MainWindow : Window, IShell
     public async void OpenNew(WebApp app)
     {
         CloseLaunchpad();
+        CloseMission();
         await LaunchAsync(app);
     }
 
     public void Focus(DesktopWindow window)
     {
-        if (_closed || !_model.IsVisible(window.Number) || _model.Focused == window.Number) return;
-        _model.Focus(window.Number);
+        if (_closed || !Stage.IsVisible(window.Number) || Stage.Focused == window.Number) return;
+        Stage.Focus(window.Number);
         RenderOrder();
     }
 
     private void WithFocused(Action<DesktopWindow> run)
     {
-        if (_model.Focused is int n && _windows.TryGetValue(n, out var window)) run(window);
+        if (Stage.Focused is int n && _windows.TryGetValue(n, out var window)) run(window);
     }
 
     private void Destroy(DesktopWindow window)
     {
-        _model.Close(window.Number);
+        _spaces.Close(window.Number);
         if (!_windows.Remove(window.Number)) return;
         window.Shutdown();
         _desktop.Children.Remove(window);
@@ -644,7 +681,7 @@ public sealed partial class MainWindow : Window, IShell
     {
         if (window.IsClosing) return;
         window.IsClosing = true;
-        if (_settings.Effects && _model.IsVisible(window.Number))
+        if (_settings.Effects && Stage.IsVisible(window.Number))
         {
             window.ResetMotion();
             var (width, height) = (window.Width, window.Height);
@@ -662,13 +699,14 @@ public sealed partial class MainWindow : Window, IShell
     public async void Minimize(DesktopWindow window) => await ChangeAsync(() =>
     {
         if (window is WebWindow { IsContentFullScreen: true } web) web.SetContentFullScreen(false);
-        _model.Minimize(window.Number);
+        Stage.Minimize(window.Number);
     });
 
     public async void Restore(DesktopWindow window)
     {
         CloseLaunchpad();
-        await ChangeAsync(() => _model.Restore(window.Number));
+        CloseMission();
+        await ChangeAsync(() => Stage.Restore(window.Number));
     }
 
     public void ToggleZoom(DesktopWindow window)
@@ -695,7 +733,7 @@ public sealed partial class MainWindow : Window, IShell
 
     // The Dock reserving (or giving back) screen space moves maximized windows: let them glide there.
     private Dictionary<DesktopWindow, Bounds> VisibleBounds() => _windows.Values
-        .Where(w => _model.IsVisible(w.Number))
+        .Where(w => Stage.IsVisible(w.Number))
         .ToDictionary(w => w, w => DisplayedBounds(w));
 
     private void Reflow(Action change)
@@ -717,9 +755,9 @@ public sealed partial class MainWindow : Window, IShell
     }
 
     public bool CanDetach(DesktopWindow window) =>
-        _model.Enabled && _model.StageOf(window.Number)?.Windows.Count > 1;
+        Stage.Enabled && Stage.StageOf(window.Number)?.Windows.Count > 1;
 
-    public async void Detach(DesktopWindow window) => await ChangeAsync(() => _model.Detach(window.Number));
+    public async void Detach(DesktopWindow window) => await ChangeAsync(() => Stage.Detach(window.Number));
 
     public void Move(DesktopWindow window, Bounds bounds)
     {
@@ -740,15 +778,215 @@ public sealed partial class MainWindow : Window, IShell
         Render();
     }
 
+    // ---- top bar, Spaces and Mission Control ----
+
+    public DesktopWindow? FocusedWindow =>
+        Stage.Focused is int number && _windows.TryGetValue(number, out var window) ? window : null;
+
+    public bool DockAutoHide => _settings.DockAutoHide;
+
+    public bool IsFullScreen => _settings.FullScreen;
+
+    public int SpaceCount => _spaces.Spaces.Count;
+
+    public int ActiveSpace => _spaces.ActiveIndex;
+
+    public int SpaceOf(DesktopWindow window) =>
+        _spaces.SpaceOf(window.Number) is { } space ? _spaces.IndexOf(space) : -1;
+
+    public async void ShowAbout() => await DialogAsync(() => Dialogs.MessageAsync(_root.XamlRoot, "web-untill",
+        $"Phiên bản {Updater.CurrentVersion}\n\nMàn hình desktop kiểu macOS cho các trang web."));
+
+    public async void CheckForUpdates() => await CheckUpdateAsync(manual: true);
+
+    public void NextWallpaper()
+    {
+        _wallpaper.Next();
+        Save();
+    }
+
+    public void Quit() => this.Close();
+
+    // Prefers a window on the Space in front; otherwise one on any other Space will do.
+    private T? FindWindow<T>(Func<T, bool> match) where T : DesktopWindow
+    {
+        var found = _windows.Values.OfType<T>().Where(match).ToList();
+        return found.Where(w => Stage.Has(w.Number)).MaxBy(w => Stage.ZIndex(w.Number)) ?? found.FirstOrDefault();
+    }
+
+    public async void Reveal(DesktopWindow window)
+    {
+        CloseMission();
+        await RevealAsync(window);
+    }
+
+    // Goes to the Space of the window first, if it is on another one.
+    private async Task RevealAsync(DesktopWindow window)
+    {
+        if (_spaces.SpaceOf(window.Number) is { } space && space != _spaces.Active)
+            await SwitchSpaceAsync(_spaces.IndexOf(space));
+        await ChangeAsync(() => Stage.Focus(window.Number));
+    }
+
+    public async void SwitchSpace(int index)
+    {
+        CloseMission();
+        await SwitchSpaceAsync(index);
+    }
+
+    private async void SwitchSpaceBy(int delta)
+    {
+        CloseMission();
+        await SwitchSpaceAsync(0, delta);
+    }
+
+    /// <summary>Slides to another Space. Give <paramref name="delta"/> to move relative to the one in front.</summary>
+    private async Task SwitchSpaceAsync(int index, int delta = 0)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            if (_closed) return;
+            var target = delta != 0 ? _spaces.ActiveIndex + delta : index;
+            if (target < 0 || target >= _spaces.Spaces.Count || target == _spaces.ActiveIndex) return;
+
+            var direction = target > _spaces.ActiveIndex ? 1 : -1;
+            var width = Math.Max(1, _desktop.ActualWidth);
+            var leaving = Stage.Visible.Where(_windows.ContainsKey).Select(n => _windows[n]).ToList();
+            foreach (var window in leaving) window.ResetMotion();
+
+            // Pictures for Mission Control, taken while these windows are still on screen.
+            var pictures = Task.WhenAll(leaving.Select(w => w.CaptureAsync()));
+            if (!_settings.Effects) await pictures;
+
+            _spaces.Switch(target);
+            _keep = _settings.Effects ? leaving : null;
+            Render();
+            var entering = Stage.Visible.Where(_windows.ContainsKey).Select(n => _windows[n]).ToList();
+
+            if (_settings.Effects)
+            {
+                foreach (var window in entering)
+                {
+                    window.ResetMotion();
+                    window.Motion.TranslateX = direction * width;
+                }
+                await Task.WhenAll(leaving.Select(w => Slide(w, 0, -direction * width))
+                    .Concat(entering.Select(w => Slide(w, direction * width, 0))));
+            }
+
+            _keep = null;
+            await pictures;
+            foreach (var window in leaving.Concat(entering)) window.ResetMotion();
+            Render(); // now the windows that left are put away
+
+            if (!_dialogOpen && Stage.Focused is int focused && _windows.TryGetValue(focused, out var active))
+                active.FocusContent();
+        }
+        catch (Exception ex)
+        {
+            Log.Error("switch space", ex);
+            _keep = null;
+            foreach (var window in _windows.Values) window.ResetMotion();
+            Render();
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private static Task Slide(DesktopWindow window, double from, double to) =>
+        Animator.Run(window, 320, Ease.Cosine, t => window.Motion.TranslateX = Ease.Lerp(from, to, t));
+
+    public void AddSpace()
+    {
+        if (_spaces.Add() is null) return;
+        _settings.SpaceCount = _spaces.Spaces.Count;
+        Save();
+        _bar.Refresh();
+        _mission.Refresh();
+    }
+
+    public async void RemoveSpace(int index)
+    {
+        if (!_spaces.CanRemove) return;
+        await ChangeAsync(() => _spaces.Remove(index));
+        _settings.SpaceCount = _spaces.Spaces.Count;
+        Save();
+    }
+
+    public async void MoveToSpace(DesktopWindow window, int index) =>
+        await ChangeAsync(() => _spaces.MoveWindow(window.Number, index));
+
+    public void ToggleMissionControl()
+    {
+        if (_mission.IsOpen) CloseMission();
+        else _ = OpenMissionAsync();
+    }
+
+    private async Task OpenMissionAsync()
+    {
+        if (_closed || !_loaded || _dialogOpen || _missionBusy || _mission.IsOpen) return;
+        _missionBusy = true;
+        try
+        {
+            CloseLaunchpad();
+            await _gate.WaitAsync();
+            try
+            {
+                // Fresh pictures of what is on screen.
+                await Task.WhenAll(Stage.Visible.Where(_windows.ContainsKey).Select(n => _windows[n].CaptureAsync()));
+            }
+            finally
+            {
+                _gate.Release();
+            }
+            if (_closed || _dialogOpen || _mission.IsOpen) return;
+            HoldDock(true); // the Dock stays up for as long as Mission Control is open
+            ShowDock();
+            _mission.Open();
+        }
+        catch (Exception ex)
+        {
+            Log.Error("mission control", ex);
+        }
+        finally
+        {
+            _missionBusy = false;
+        }
+    }
+
+    private void CloseMission()
+    {
+        if (!_mission.IsOpen) return;
+        _mission.Close();
+        HoldDock(false);
+        if (!_dialogOpen) WithFocused(window => window.FocusContent());
+    }
+
+    private IReadOnlyList<MissionSpace> MissionSpaces() => _spaces.Spaces
+        .Select(space =>
+        {
+            var inFront = space.Stage.Visible.ToHashSet();
+            var shown = space.Stage.All
+                .Where(n => _windows.ContainsKey(n) && !space.Stage.IsMinimized(n))
+                .OrderBy(n => inFront.Contains(n)) // the ones in front are drawn last
+                .Select(n => new MissionWindow(_windows[n], DisplayedBounds(_windows[n])))
+                .ToList();
+            return new MissionSpace(shown);
+        })
+        .ToList();
+
     // ---- Stage Manager ----
 
-    public async void ActivateStage(int stageId) => await ChangeAsync(() => _model.Activate(stageId));
+    public async void ActivateStage(int stageId) => await ChangeAsync(() => Stage.Activate(stageId));
 
-    public async void MergeStage(int stageId) => await ChangeAsync(() => _model.Merge(stageId));
+    public async void MergeStage(int stageId) => await ChangeAsync(() => Stage.Merge(stageId));
 
     public async void CloseStage(int stageId) => await ChangeAsync(() =>
     {
-        var numbers = _model.Stages.FirstOrDefault(s => s.Id == stageId)?.Windows.ToList() ?? new();
+        var numbers = Stage.Stages.FirstOrDefault(s => s.Id == stageId)?.Windows.ToList() ?? new();
         foreach (var number in numbers)
             if (_windows.TryGetValue(number, out var window))
                 Destroy(window);
@@ -758,8 +996,8 @@ public sealed partial class MainWindow : Window, IShell
     {
         await ChangeAsync(() =>
         {
-            _model.Enabled = !_model.Enabled;
-            _settings.StageManager = _model.Enabled;
+            _spaces.StageManager = !_spaces.StageManager;
+            _settings.StageManager = _spaces.StageManager;
         });
         Save();
     }
@@ -869,11 +1107,12 @@ public sealed partial class MainWindow : Window, IShell
         _dock.Magnify = _settings.Effects;
         _dock.Animated = _settings.Effects;
         _launchpad.Animated = _settings.Effects;
+        _mission.Animated = _settings.Effects;
         if (wasAutoHide != _settings.DockAutoHide) _dockShown = !_settings.DockAutoHide;
         Reflow(before);
         ApplyDock();
         _hideDock.Start();
-        await ChangeAsync(() => _model.Enabled = _settings.StageManager);
+        await ChangeAsync(() => _spaces.StageManager = _settings.StageManager);
         await _wallpaper.ReloadAsync();
         if (result == SettingsResult.CheckUpdate) await CheckUpdateAsync(manual: true);
     }
@@ -928,7 +1167,7 @@ public sealed partial class MainWindow : Window, IShell
         if (AppWindow.Presenter is OverlappedPresenter presenter) presenter.Maximize();
     }
 
-    private void ToggleFullScreen()
+    public void ToggleFullScreen()
     {
         _settings.FullScreen = !_settings.FullScreen;
         ApplyScreenMode();

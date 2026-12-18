@@ -314,5 +314,62 @@ var bigSorted = FileSorting.Sort(bigList.Entries, SortKey.Name, true);
 Check(bigList.Entries.Count == 10_000 && bigSorted[0].Name == "f0.dat" && bigSorted[10_000 - 1].Name == "f9999.dat" && clock.ElapsedMilliseconds < 5000, "list: 10,000 files, listed and sorted quickly");
 Directory.Delete(work, recursive: true); // only the throwaway folder made above
 
+// Spaces: every window lives in exactly one desktop
+var spaces = new SpaceModel(2);
+Check(spaces.Spaces.Count == 2 && spaces.ActiveIndex == 0 && spaces.StageManager, "spaces: start with the asked number");
+Check(new SpaceModel(0).Spaces.Count == 1 && new SpaceModel(99).Spaces.Count == SpaceModel.Max, "spaces: count is kept in range");
+spaces.AddWindow(1);
+spaces.AddWindow(2);
+Check(spaces.SpaceOf(1) == spaces.Active && spaces.Stage.IsVisible(2) && !spaces.Stage.IsVisible(1), "spaces: new windows go to the desktop in front");
+Check(spaces.Switch(1) && spaces.ActiveIndex == 1 && !spaces.Stage.Visible.Any(), "spaces: another desktop starts empty");
+Check(!spaces.Switch(1) && !spaces.Switch(5) && !spaces.Switch(-1) && spaces.ActiveIndex == 1, "spaces: switching to nowhere or to itself does nothing");
+spaces.AddWindow(3);
+spaces.Switch(0);
+var popupSpace = spaces.AddWindow(4, opener: 3);
+Check(popupSpace == spaces.Spaces[1] && spaces.Spaces[1].Stage.StageOf(4) == spaces.Spaces[1].Stage.StageOf(3), "spaces: a popup stays with the window that opened it");
+Check(spaces.Stage.Has(1) && !spaces.Stage.Has(3) && spaces.SpaceOf(99) is null, "spaces: a window is only in one desktop");
+Check(spaces.MoveWindow(2, 1) && spaces.SpaceOf(2) == spaces.Spaces[1] && !spaces.Spaces[0].Stage.Has(2), "spaces: move a window");
+Check(!spaces.MoveWindow(2, 1) && !spaces.MoveWindow(2, 7) && !spaces.MoveWindow(42, 0), "spaces: moving nowhere does nothing");
+spaces.Spaces[0].Stage.Minimize(1);
+spaces.MoveWindow(1, 1);
+Check(spaces.Spaces[1].Stage.IsMinimized(1) && spaces.Spaces[0].Stage.All.Count == 0, "spaces: a minimized window stays minimized when moved");
+spaces.StageManager = false;
+Check(spaces.Spaces.All(x => !x.Stage.Enabled), "spaces: Stage Manager is one switch for all");
+var more = spaces.Add()!;
+Check(!more.Stage.Enabled && spaces.Spaces.Count == 3, "spaces: a new desktop follows Stage Manager too");
+Check(spaces.Switch(2) && spaces.Remove(2) == spaces.Spaces[1] && spaces.ActiveIndex == 1 && spaces.Spaces.Count == 2, "spaces: removing the desktop in front shows the one before it");
+Check(spaces.Remove(0) == spaces.Spaces[0] && spaces.Spaces.Count == 1 && spaces.Active.Stage.Has(1) && spaces.Active.Stage.Has(4)
+      && spaces.Active.Stage.IsMinimized(1), "spaces: windows of a removed desktop move over, minimized ones stay minimized");
+Check(!spaces.CanRemove && spaces.Remove(0) is null, "spaces: the last desktop cannot be removed");
+spaces.Close(4);
+Check(!spaces.Stage.Has(4) && spaces.SpaceOf(4) is null, "spaces: close a window wherever it is");
+var full = new SpaceModel(SpaceModel.Max);
+Check(!full.CanAdd && full.Add() is null, "spaces: there is a limit");
+var behind = new SpaceModel(3);
+behind.Switch(2);
+behind.Remove(0);
+Check(behind.ActiveIndex == 1 && behind.Spaces.Count == 2, "spaces: removing one behind the active desktop keeps the same desktop in front");
+var keptSpaces = Settings.CreateDefault();
+keptSpaces.SpaceCount = 100;
+Check(keptSpaces.Normalize().SpaceCount == SpaceModel.Max, "spaces: saved count is kept in range");
+Check(System.Text.Json.JsonSerializer.Deserialize<Settings>("""{"Apps":[]}""")!.Normalize().SpaceCount == 1, "spaces: older settings have one desktop");
+
+// Mission Control layout
+Check(MissionLayout.Cards(0, 800, 600, 1.6, 20, 500).Count == 0, "mission: nothing to lay out");
+foreach (var n in new[] { 1, 2, 3, 5, 8, 13 })
+{
+    var cards = MissionLayout.Cards(n, 1600, 700, 1.6, 24, 520);
+    var inside = cards.All(c => c.X >= -1e-6 && c.Y >= -1e-6 && c.X + c.Width <= 1600 + 1e-6 && c.Y + c.Height <= 700 + 1e-6);
+    var apart = true;
+    for (var i = 0; i < cards.Count; i++)
+        for (var j = i + 1; j < cards.Count; j++)
+            apart &= cards[i].X + cards[i].Width <= cards[j].X + 1e-6 || cards[j].X + cards[j].Width <= cards[i].X + 1e-6
+                     || cards[i].Y + cards[i].Height <= cards[j].Y + 1e-6 || cards[j].Y + cards[j].Height <= cards[i].Y + 1e-6;
+    Check(cards.Count == n && inside && apart && cards.All(c => c.Width <= 520 + 1e-6), $"mission: {n} cards fit, apart, within the cap");
+}
+var one = MissionLayout.Cards(1, 1000, 600, 1.6, 20, 500)[0];
+Check(Near(one.X + one.Width / 2, 500) && Near(one.Y + one.Height / 2, 300) && Near(one.Width, 500), "mission: a single card is centered and capped");
+Check(MissionLayout.Cards(4, 1000, 600, 1.6, 20, 2000).Select(c => c.Width).Distinct().Count() == 1, "mission: cards are the same size");
+
 Console.WriteLine(failures == 0 ? "All tests passed" : $"{failures} test(s) failed");
 return failures == 0 ? 0 : 1;

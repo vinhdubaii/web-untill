@@ -48,6 +48,32 @@ public interface IShell
     void ToggleStageManager();
     void ShowSettings();
     void HoldDock(bool hold);
+
+    // Top bar
+    /// <summary>The window in front on the Space that is showing, or null for the bare desktop.</summary>
+    DesktopWindow? FocusedWindow { get; }
+    bool DockAutoHide { get; }
+    bool IsFullScreen { get; }
+    void ToggleDock();
+    void ToggleFullScreen();
+    void ShowAbout();
+    void CheckForUpdates();
+    void NextWallpaper();
+    void Quit();
+
+    // Spaces and Mission Control
+    int SpaceCount { get; }
+    /// <summary>Position of the Space that is showing, starting at 0.</summary>
+    int ActiveSpace { get; }
+    /// <summary>Position of the Space that holds <paramref name="window"/>, or -1.</summary>
+    int SpaceOf(DesktopWindow window);
+    void SwitchSpace(int index);
+    void AddSpace();
+    void RemoveSpace(int index);
+    void MoveToSpace(DesktopWindow window, int index);
+    /// <summary>Brings a window to the front, going to its Space and taking it out of the Dock if needed.</summary>
+    void Reveal(DesktopWindow window);
+    void ToggleMissionControl();
 }
 
 public static class Ui
@@ -74,9 +100,19 @@ public static class Ui
         return button;
     }
 
-    public static MenuFlyoutItem Item(string text, Action run, bool enabled = true)
+    /// <param name="keys">Shortcut shown at the right of the item, for example "Ctrl+Alt+W".</param>
+    public static MenuFlyoutItem Item(string text, Action run, bool enabled = true, string? keys = null)
     {
         var item = new MenuFlyoutItem { Text = text, IsEnabled = enabled };
+        if (keys != null) item.KeyboardAcceleratorTextOverride = keys;
+        item.Click += (_, _) => run();
+        return item;
+    }
+
+    public static ToggleMenuFlyoutItem Check(string text, bool on, Action run, string? keys = null)
+    {
+        var item = new ToggleMenuFlyoutItem { Text = text, IsChecked = on };
+        if (keys != null) item.KeyboardAcceleratorTextOverride = keys;
         item.Click += (_, _) => run();
         return item;
     }

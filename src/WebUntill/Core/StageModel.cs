@@ -25,8 +25,11 @@ public sealed class StageModel
     public IReadOnlyList<Stage> Stages => _stages;
     public Stage? Active => _stages.FirstOrDefault(s => s.Id == _active);
     public IReadOnlyList<int> Minimized => _minimizedOrder;
+    /// <summary>Every window of this model, minimized ones too, back to front.</summary>
+    public IReadOnlyList<int> All => _order;
     public int? Focused => _order.Where(IsVisible).Select(w => (int?)w).LastOrDefault();
 
+    public bool Has(int window) => _order.Contains(window);
     public Stage? StageOf(int window) => _stages.FirstOrDefault(s => s.Windows.Contains(window));
     public bool IsMinimized(int window) => _minimized.ContainsKey(window);
     public bool IsVisible(int window) =>

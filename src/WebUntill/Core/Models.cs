@@ -51,6 +51,8 @@ public sealed class Settings
     /// <summary>0 turns suspending off.</summary>
     public int SuspendMinutes { get; set; } = 5;
     public bool StageManager { get; set; } = true;
+    /// <summary>How many desktops (Spaces) there are. Their windows are not kept between runs.</summary>
+    public int SpaceCount { get; set; } = 1;
     /// <summary>false: Always Show (windows never cover the Dock). true: Auto-hide.</summary>
     public bool DockAutoHide { get; set; } = true;
     /// <summary>Hide the Dock while a page is full screen, even when it is set to Always Show.</summary>
@@ -94,6 +96,7 @@ public sealed class Settings
     {
         Apps ??= new();
         WallpaperFolders ??= new();
+        SpaceCount = Math.Clamp(SpaceCount, 1, SpaceModel.Max);
         // Before the Launchpad every site was in the Dock, so an old list stays pinned.
         DockApps ??= Apps.Select(a => a.Id).ToList();
         var known = Apps.Select(a => a.Id).ToHashSet();
