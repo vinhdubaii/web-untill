@@ -290,7 +290,10 @@ Check(GoogleShortcut.IsAllowed("https://docs.google.com/document/d/x/edit") && !
 // Finder: folder listing, on throwaway files only
 Directory.CreateDirectory(Path.Combine(work, "Thư mục", "bên trong"));
 File.WriteAllText(Path.Combine(work, "a.txt"), "hello");
-File.WriteAllText(Path.Combine(work, ".hidden"), "x");
+var hiddenFile = Path.Combine(work, ".hidden");
+File.WriteAllText(hiddenFile, "x");
+// Windows hides by attribute (on Linux and macOS a leading dot already hides it).
+File.SetAttributes(hiddenFile, File.GetAttributes(hiddenFile) | FileAttributes.Hidden);
 File.WriteAllText(Path.Combine(work, "Thư mục", "sub.txt"), "x");
 var listing = FolderLister.List(work, CancellationToken.None);
 Check(listing.Error == ListError.None && listing.Entries.Select(e => e.Name).OrderBy(n => n, StringComparer.Ordinal).SequenceEqual(new[] { "Thư mục", "a.txt" }), "list: hidden entries are left out, nothing below is read");
