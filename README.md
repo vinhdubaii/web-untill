@@ -48,8 +48,8 @@ Phím tắt: `F11` toàn màn hình · `Ctrl+Alt+D` Dock luôn hiện / tự ẩ
   **File / Edit / View**. Menu chỉ có những việc của một trình duyệt web: thêm web, cửa sổ mới, sao chép địa chỉ trang,
   mở bằng trình duyệt mặc định, hoàn tác / cắt / sao chép / dán / chọn tất cả (gửi phím vào trang), quay lại / tiến tới /
   tải lại, cùng các công tắc Stage Manager, Dock tự ẩn, toàn màn hình.
-- Bên phải: số Desktop (khi có từ 2 Desktop), **âm lượng** (chỉnh được, tắt tiếng), **Wi-Fi** (bật / tắt, xem mạng đang dùng,
-  mở cài đặt mạng), **pin** (chỉ hiển thị, tự ẩn trên PC không có pin), trung tâm điều khiển và đồng hồ có lịch.
+- Bên phải: số Desktop (khi có từ 2 Desktop), **âm lượng** (chỉnh được, tắt tiếng), **Wi-Fi** (bật / tắt, danh sách mạng xung quanh, bấm để kết nối và nhập mật khẩu ngay trong menu,
+  ngắt kết nối, mở cài đặt mạng), **pin** (chỉ hiển thị, tự ẩn trên PC không có pin), trung tâm điều khiển và đồng hồ có lịch.
 
 **Desktop (Spaces):** mỗi Desktop có cửa sổ và nhóm Stage Manager riêng; chuyển Desktop có hiệu ứng trượt ngang.
 Mission Control hiện các Desktop thành hàng hình nhỏ ở trên (bấm **+** để thêm, rê chuột vào để thấy nút xóa), cửa sổ của

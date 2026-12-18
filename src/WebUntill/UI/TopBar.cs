@@ -46,6 +46,7 @@ public sealed class TopBar
     private readonly FontIcon _bolt = new() { Glyph = "\uE945", FontSize = 10, Visibility = Visibility.Collapsed };
     private readonly TextBlock _batteryText = Label("", 12);
     private readonly TextBlock _clock = Label("", 13);
+    private readonly WifiScanner _wifi = new();
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private int _ticks;
 
@@ -418,24 +419,198 @@ public sealed class TopBar
     private Flyout CreateWifiFlyout()
     {
         var known = false;
+        var scan = 0;             // a scan that ends after a newer request started is thrown away
+        WifiNetwork? asking = null; // the secured network whose password is being typed
+
         var toggle = new ToggleSwitch { Header = "Wi-Fi", IsEnabled = false };
         var network = new TextBlock { FontSize = 12, Opacity = 0.75, TextWrapping = TextWrapping.Wrap };
-        var more = new Button { Content = "Mở cài đặt mạng…" };
+        var list = new StackPanel { Spacing = 2 };
+        var scroller = new ScrollViewer
+        {
+            Content = list,
+            MaxHeight = 240,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        };
+        var status = new TextBlock { FontSize = 12, Opacity = 0.75, TextWrapping = TextWrapping.Wrap };
+
+        var ask = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+        var password = new PasswordBox { PlaceholderText = "Mật khẩu" };
+        var join = new Button { Content = "Kết nối" };
+        var cancel = new Button { Content = "Hủy" };
+        var formButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        formButtons.Children.Add(join);
+        formButtons.Children.Add(cancel);
+        var form = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed };
+        form.Children.Add(ask);
+        form.Children.Add(password);
+        form.Children.Add(formButtons);
+
+        var rescan = new Button { Content = "Quét lại" };
+        var more = new Button { Content = "Cài đặt mạng…" };
         more.Click += (_, _) => _ = Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:network-wifi"));
-        var panel = new StackPanel { Spacing = 10, Width = 250, Padding = new Thickness(4) };
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        tools.Children.Add(rescan);
+        tools.Children.Add(more);
+        var disconnect = new Button { Content = "Ngắt kết nối", Visibility = Visibility.Collapsed };
+
+        var panel = new StackPanel { Spacing = 10, Width = 300, Padding = new Thickness(4) };
         panel.Children.Add(toggle);
         panel.Children.Add(network);
-        panel.Children.Add(more);
+        panel.Children.Add(scroller);
+        panel.Children.Add(status);
+        panel.Children.Add(form);
+        panel.Children.Add(tools);
+        panel.Children.Add(disconnect);
         var flyout = new Flyout { Content = panel, Placement = FlyoutPlacementMode.BottomEdgeAlignedRight };
+
+        void Say(string? text)
+        {
+            status.Text = text ?? "";
+            status.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        void Clear(string? text)
+        {
+            scan++;
+            list.Children.Clear();
+            form.Visibility = Visibility.Collapsed;
+            disconnect.Visibility = Visibility.Collapsed;
+            asking = null;
+            Say(text);
+        }
+
+        Button Row(WifiNetwork item)
+        {
+            var line = new Grid { ColumnSpacing = 8 };
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            line.ColumnDefinitions.Add(new ColumnDefinition());
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var signal = new FontIcon { Glyph = "\uE701", FontSize = 14, Opacity = 0.35 + 0.13 * item.Bars };
+            var name = new TextBlock
+            {
+                Text = item.Ssid,
+                FontSize = 13,
+                FontWeight = item.Connected ? FontWeights.SemiBold : FontWeights.Normal,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            line.Children.Add(signal);
+            line.Children.Add(name);
+            Grid.SetColumn(name, 1);
+            if (item.Secured)
+            {
+                var lockIcon = new FontIcon { Glyph = "\uE72E", FontSize = 11, Opacity = 0.7 };
+                line.Children.Add(lockIcon);
+                Grid.SetColumn(lockIcon, 2);
+            }
+            if (item.Connected)
+            {
+                var check = new FontIcon { Glyph = "\uE73E", FontSize = 12 };
+                line.Children.Add(check);
+                Grid.SetColumn(check, 3);
+            }
+            var button = Ui.Plain(line, hover: Ui.Brush(40, 255, 255, 255));
+            button.HorizontalAlignment = HorizontalAlignment.Stretch;
+            button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            button.Padding = new Thickness(8, 6, 8, 6);
+            button.CornerRadius = new CornerRadius(5);
+            button.Click += async (_, _) =>
+            {
+                if (!item.Connected) await JoinAsync(item, null);
+            };
+            return button;
+        }
+
+        async Task ScanAsync()
+        {
+            Clear("Đang quét…");
+            var mine = scan;
+            var found = await _wifi.ScanAsync();
+            if (mine != scan) return;
+            if (found is null)
+            {
+                Say("Không quét được mạng Wi-Fi. Thử \"Cài đặt mạng…\".");
+                return;
+            }
+            foreach (var item in found) list.Children.Add(Row(item));
+            disconnect.Visibility = found.Any(n => n.Connected) ? Visibility.Visible : Visibility.Collapsed;
+            Say(found.Count == 0 ? "Không thấy mạng nào." : null);
+        }
+
+        // Windows connects to open networks and to the ones it knows without a password; otherwise ask for one.
+        async Task JoinAsync(WifiNetwork item, string? secret)
+        {
+            scan++;
+            form.Visibility = Visibility.Collapsed;
+            Say($"Đang kết nối {item.Ssid}…");
+            var connected = await _wifi.ConnectAsync(item, secret);
+            if (connected)
+            {
+                RefreshStatus();
+                network.Text = DescribeNetwork(SystemStatus.Network());
+                await ScanAsync();
+                return;
+            }
+            if (!item.Secured)
+            {
+                Say($"Không kết nối được {item.Ssid}.");
+                return;
+            }
+            asking = item;
+            ask.Text = secret is null
+                ? $"Nhập mật khẩu của {item.Ssid}"
+                : $"Mật khẩu sai hoặc không kết nối được {item.Ssid}. Nhập lại:";
+            password.Password = "";
+            Say(null);
+            form.Visibility = Visibility.Visible;
+            password.Focus(FocusState.Programmatic);
+        }
+
+        async Task SubmitAsync()
+        {
+            if (asking is { } target && password.Password.Length > 0) await JoinAsync(target, password.Password);
+        }
+
+        join.Click += async (_, _) => await SubmitAsync();
+        password.KeyDown += async (_, e) =>
+        {
+            if (e.Key != Windows.System.VirtualKey.Enter) return;
+            e.Handled = true;
+            await SubmitAsync();
+        };
+        cancel.Click += (_, _) =>
+        {
+            asking = null;
+            form.Visibility = Visibility.Collapsed;
+        };
+        rescan.Click += async (_, _) =>
+        {
+            if (toggle.IsOn) await ScanAsync();
+        };
+        disconnect.Click += async (_, _) =>
+        {
+            _wifi.Disconnect();
+            await Task.Delay(800);
+            RefreshStatus();
+            network.Text = DescribeNetwork(SystemStatus.Network());
+            if (toggle.IsOn) await ScanAsync();
+        };
 
         flyout.Opening += async (_, _) =>
         {
             network.Text = DescribeNetwork(SystemStatus.Network());
             toggle.IsEnabled = false;
-            if (await SystemStatus.WifiIsOnAsync() is not { } radioOn) return; // no Wi-Fi adapter
+            if (await SystemStatus.WifiIsOnAsync() is not { } radioOn)
+            {
+                Clear("Máy không có bộ phát Wi-Fi.");
+                return;
+            }
             known = radioOn;
             toggle.IsOn = radioOn;
             toggle.IsEnabled = true;
+            if (radioOn) await ScanAsync();
+            else Clear("Wi-Fi đang tắt.");
         };
         toggle.Toggled += async (_, _) =>
         {
@@ -446,9 +621,12 @@ public sealed class TopBar
             if (await SystemStatus.SetWifiAsync(wanted)) known = wanted;
             else toggle.IsOn = known;
             toggle.IsEnabled = true;
-            await Task.Delay(1500); // Windows takes a moment to connect
+            if (known) Say("Đang bật Wi-Fi…");
+            else Clear("Wi-Fi đang tắt.");
+            await Task.Delay(1800); // Windows takes a moment to find networks and connect
             RefreshStatus();
             network.Text = DescribeNetwork(SystemStatus.Network());
+            if (known) await ScanAsync();
         };
         return flyout;
     }
