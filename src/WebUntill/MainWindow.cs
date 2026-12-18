@@ -12,7 +12,7 @@ public sealed partial class MainWindow : Window, IShell
     private readonly SettingsStore _store = new(AppPaths.Settings);
     private readonly Settings _settings;
     private readonly StageModel _model = new();
-    private readonly Dictionary<int, WebWindow> _windows = new();
+    private readonly Dictionary<int, DesktopWindow> _windows = new();
 
     private readonly Grid _root = new() { RequestedTheme = ElementTheme.Dark };
     private readonly Canvas _desktop = new();
@@ -48,6 +48,19 @@ public sealed partial class MainWindow : Window, IShell
     private bool _closed;
 
     public UIElement Surface => _desktop;
+    public IntPtr Handle => WinRT.Interop.WindowNative.GetWindowHandle(this);
+    public IReadOnlyList<WebApp> Apps => _settings.Apps;
+
+    public bool FinderListView
+    {
+        get => _settings.FinderListView;
+        set
+        {
+            if (_settings.FinderListView == value) return;
+            _settings.FinderListView = value;
+            Save();
+        }
+    }
     public bool Wobbly => _settings.Effects && _settings.Wobbly;
     public bool StageManagerOn => _model.Enabled;
     private bool Lamp => _settings.Effects && _settings.MagicLamp;
@@ -136,6 +149,7 @@ public sealed partial class MainWindow : Window, IShell
                 new(ctrlAlt, 'D', ToggleDock),
                 new(ctrlAlt, 'S', ToggleStageManager),
                 new(ctrlAlt, 'L', ToggleLaunchpad),
+                new(ctrlAlt, 'F', OpenFinder),
                 new(ctrlAlt, 'M', () => WithFocused(Minimize)),
                 new(ctrlAlt, 'W', () => WithFocused(Close)),
                 new(ctrlAlt, 'Q', () => DispatcherQueue.TryEnqueue(() => this.Close())));
@@ -176,12 +190,12 @@ public sealed partial class MainWindow : Window, IShell
 
     // ---- layout ----
 
-    private WebWindow? ContentFullScreen =>
+    private DesktopWindow? ContentFullScreen =>
         _windows.Values.FirstOrDefault(w => w.IsContentFullScreen && _model.IsVisible(w.Number));
 
     private double StripInset => _strip.Root.Visibility == Visibility.Visible ? StageStrip.Width : 0;
 
-    public Bounds DisplayedBounds(WebWindow window)
+    public Bounds DisplayedBounds(DesktopWindow window)
     {
         var (width, height) = (_desktop.ActualWidth, _desktop.ActualHeight);
         if (window.IsContentFullScreen) return new Bounds(0, 0, width, height);
@@ -192,7 +206,7 @@ public sealed partial class MainWindow : Window, IShell
         return bounds.X < inset ? bounds with { X = inset } : bounds;
     }
 
-    private void Place(WebWindow window)
+    private void Place(DesktopWindow window)
     {
         var bounds = DisplayedBounds(window);
         Canvas.SetLeft(window, bounds.X);
@@ -206,7 +220,7 @@ public sealed partial class MainWindow : Window, IShell
         if (_closed || !_loaded) return;
 
         var stages = _model.Inactive
-            .Select(s => (s.Id, (IReadOnlyList<WebWindow>)s.Windows
+            .Select(s => (s.Id, (IReadOnlyList<DesktopWindow>)s.Windows
                 .OrderBy(_model.ZIndex).Where(_windows.ContainsKey).Select(n => _windows[n]).ToList()))
             .ToList();
         _strip.Rebuild(stages);
@@ -247,12 +261,12 @@ public sealed partial class MainWindow : Window, IShell
     private void RefreshDock()
     {
         if (_closed) return;
-        var running = _windows.Values.Where(w => !w.IsPopup).Select(w => w.Web.Id).ToHashSet();
+        var running = _windows.Values.Where(w => w is not WebWindow { IsPopup: true }).Select(w => w.DockKey).ToHashSet();
         var minimized = _model.Minimized.Where(_windows.ContainsKey).Select(n => _windows[n]).ToList();
         // Like macOS: the pinned sites, then whatever else is open until its last window closes.
         var pinned = _settings.PinnedApps();
         var shown = pinned
-            .Concat(_settings.Apps.Where(a => running.Contains(a.Id) && !pinned.Contains(a)))
+            .Concat(_settings.Apps.Where(a => running.Contains("app:" + a.Id) && !pinned.Contains(a)))
             .ToList();
         _dock.Rebuild(shown, running, minimized);
     }
@@ -278,7 +292,7 @@ public sealed partial class MainWindow : Window, IShell
         if (!_launchpad.IsOpen) return;
         _launchpad.Close();
         HoldDock(false);
-        if (!_dialogOpen) WithFocused(window => window.FocusPage());
+        if (!_dialogOpen) WithFocused(window => window.FocusContent());
     }
 
     public bool IsPinned(WebApp app) => _settings.IsPinned(app);
@@ -398,13 +412,13 @@ public sealed partial class MainWindow : Window, IShell
                 else if (from is null && existed.Contains(window.Number))
                     _ = SlideInAsync(window);
                 else
-                    _ = PopOutAsync(window, from ?? _dock.BoundsOf("app:" + window.Web.Id, _desktop));
+                    _ = PopOutAsync(window, from ?? _dock.BoundsOf(window.DockKey, _desktop));
             }
             foreach (var window in entering) window.Snapshot = null;
 
             if (!_dialogOpen && _model.Focused is int focused && !before.Contains(focused)
                 && _windows.TryGetValue(focused, out var active))
-                active.FocusPage();
+                active.FocusContent();
         }
         catch (Exception ex)
         {
@@ -421,10 +435,10 @@ public sealed partial class MainWindow : Window, IShell
 
     // ---- animations ----
 
-    private async Task LeaveAsync(IReadOnlyList<WebWindow> leaving)
+    private async Task LeaveAsync(IReadOnlyList<DesktopWindow> leaving)
     {
         var lamped = leaving.Where(w => Lamp && w.Snapshot != null && _model.IsMinimized(w.Number)).ToList();
-        var poured = new List<WebWindow>(); // those the lamp really animated; the rest just fade
+        var poured = new List<DesktopWindow>(); // those the lamp really animated; the rest just fade
         if (lamped.Count > 0)
         {
             foreach (var window in lamped) _dock.Reserve(window); // the slot fills when the window lands
@@ -461,7 +475,7 @@ public sealed partial class MainWindow : Window, IShell
         }));
     }
 
-    private async Task RestoreWithLampAsync(WebWindow window, WindowSnapshot picture, Bounds slot)
+    private async Task RestoreWithLampAsync(DesktopWindow window, WindowSnapshot picture, Bounds slot)
     {
         try
         {
@@ -474,7 +488,7 @@ public sealed partial class MainWindow : Window, IShell
         }
     }
 
-    private Task SlideInAsync(WebWindow window) => Animator.Run(window, 240, Ease.OutCubic, t =>
+    private Task SlideInAsync(DesktopWindow window) => Animator.Run(window, 240, Ease.OutCubic, t =>
     {
         window.Opacity = t;
         window.Motion.ScaleX = window.Motion.ScaleY = 0.9 + 0.1 * t;
@@ -482,7 +496,7 @@ public sealed partial class MainWindow : Window, IShell
     });
 
     // A new window grows out of its Dock icon.
-    private Task PopOutAsync(WebWindow window, Bounds? icon)
+    private Task PopOutAsync(DesktopWindow window, Bounds? icon)
     {
         var target = DisplayedBounds(window);
         var scale = 0.85;
@@ -504,7 +518,7 @@ public sealed partial class MainWindow : Window, IShell
 
     private Bounds InitialBounds(WebApp app)
     {
-        if (app.LastBounds is { } saved && _windows.Values.All(w => w.Web.Id != app.Id)) return saved;
+        if (app.LastBounds is { } saved && _windows.Values.OfType<WebWindow>().All(w => w.Web.Id != app.Id)) return saved;
         var areaWidth = Math.Max(_desktop.ActualWidth, 800);
         var areaHeight = Math.Max(_desktop.ActualHeight, 600);
         var (width, height) = (areaWidth * 0.72, areaHeight * 0.8);
@@ -538,11 +552,66 @@ public sealed partial class MainWindow : Window, IShell
     public async void Open(WebApp app)
     {
         CloseLaunchpad();
-        var existing = _windows.Values
+        var existing = _windows.Values.OfType<WebWindow>()
             .Where(w => w.Web.Id == app.Id && !w.IsPopup)
             .MaxBy(w => _model.ZIndex(w.Number));
         if (existing is null) await LaunchAsync(app);
         else await ChangeAsync(() => _model.Focus(existing.Number));
+    }
+
+    // ---- Finder and documents ----
+
+    private Bounds InitialFinderBounds()
+    {
+        if (_settings.FinderBounds is { } saved && !_windows.Values.OfType<FinderWindow>().Any()) return saved;
+        var areaWidth = Math.Max(_desktop.ActualWidth, 800);
+        var areaHeight = Math.Max(_desktop.ActualHeight, 600);
+        var (width, height) = (Math.Min(areaWidth * 0.62, 1000), Math.Min(areaHeight * 0.7, 660));
+        var step = (_nextWindow % 6) * 28;
+        return new Bounds((areaWidth - width) / 2 + step, areaHeight * 0.08 + step, width, height);
+    }
+
+    private async Task LaunchFinderAsync()
+    {
+        if (_settings.Effects) _dock.Bounce("finder");
+        var window = new FinderWindow(this, _nextWindow++) { Bounds = InitialFinderBounds() };
+        await ChangeAsync(() =>
+        {
+            _windows[window.Number] = window;
+            _desktop.Children.Add(window);
+            _model.Add(window.Number);
+        });
+        window.Start();
+    }
+
+    public async void OpenFinder()
+    {
+        CloseLaunchpad();
+        var existing = _windows.Values.OfType<FinderWindow>().MaxBy(w => _model.ZIndex(w.Number));
+        if (existing is null) await LaunchFinderAsync();
+        else await ChangeAsync(() => _model.Focus(existing.Number));
+    }
+
+    public async void OpenFinderNew()
+    {
+        CloseLaunchpad();
+        await LaunchFinderAsync();
+    }
+
+    // A Google Docs, Sheets or Slides shortcut becomes a web window of its own. It is not a site in the
+    // Launchpad: it has no icon file, no pin and no saved position.
+    public async void OpenDocument(GoogleDoc doc)
+    {
+        if (_closed || !GoogleShortcut.IsAllowed(doc.Url)) return;
+        var existing = _windows.Values.OfType<WebWindow>()
+            .Where(w => w.Web.Transient && w.Web.Url == doc.Url && !w.IsPopup)
+            .MaxBy(w => _model.ZIndex(w.Number));
+        if (existing != null)
+        {
+            await ChangeAsync(() => _model.Focus(existing.Number));
+            return;
+        }
+        await CreateWindowAsync(new WebApp { Name = doc.Title, Url = doc.Url, Transient = true }, null);
     }
 
     public async void OpenNew(WebApp app)
@@ -551,19 +620,19 @@ public sealed partial class MainWindow : Window, IShell
         await LaunchAsync(app);
     }
 
-    public void Focus(WebWindow window)
+    public void Focus(DesktopWindow window)
     {
         if (_closed || !_model.IsVisible(window.Number) || _model.Focused == window.Number) return;
         _model.Focus(window.Number);
         RenderOrder();
     }
 
-    private void WithFocused(Action<WebWindow> run)
+    private void WithFocused(Action<DesktopWindow> run)
     {
         if (_model.Focused is int n && _windows.TryGetValue(n, out var window)) run(window);
     }
 
-    private void Destroy(WebWindow window)
+    private void Destroy(DesktopWindow window)
     {
         _model.Close(window.Number);
         if (!_windows.Remove(window.Number)) return;
@@ -571,7 +640,7 @@ public sealed partial class MainWindow : Window, IShell
         _desktop.Children.Remove(window);
     }
 
-    public async void Close(WebWindow window)
+    public async void Close(DesktopWindow window)
     {
         if (window.IsClosing) return;
         window.IsClosing = true;
@@ -590,19 +659,19 @@ public sealed partial class MainWindow : Window, IShell
         await ChangeAsync(() => Destroy(window));
     }
 
-    public async void Minimize(WebWindow window) => await ChangeAsync(() =>
+    public async void Minimize(DesktopWindow window) => await ChangeAsync(() =>
     {
-        if (window.IsContentFullScreen) window.SetContentFullScreen(false);
+        if (window is WebWindow { IsContentFullScreen: true } web) web.SetContentFullScreen(false);
         _model.Minimize(window.Number);
     });
 
-    public async void Restore(WebWindow window)
+    public async void Restore(DesktopWindow window)
     {
         CloseLaunchpad();
         await ChangeAsync(() => _model.Restore(window.Number));
     }
 
-    public void ToggleZoom(WebWindow window)
+    public void ToggleZoom(DesktopWindow window)
     {
         window.ResetMotion();
         var old = DisplayedBounds(window);
@@ -612,7 +681,7 @@ public sealed partial class MainWindow : Window, IShell
     }
 
     // Lay out once at the new size, then animate from the old rectangle with a transform.
-    private void AnimateBounds(WebWindow window, Bounds old, Bounds now, double milliseconds)
+    private void AnimateBounds(DesktopWindow window, Bounds old, Bounds now, double milliseconds)
     {
         if (!_settings.Effects || old == now) return;
         _ = Animator.Run(window, milliseconds, Ease.OutCubic, t =>
@@ -625,7 +694,7 @@ public sealed partial class MainWindow : Window, IShell
     }
 
     // The Dock reserving (or giving back) screen space moves maximized windows: let them glide there.
-    private Dictionary<WebWindow, Bounds> VisibleBounds() => _windows.Values
+    private Dictionary<DesktopWindow, Bounds> VisibleBounds() => _windows.Values
         .Where(w => _model.IsVisible(w.Number))
         .ToDictionary(w => w, w => DisplayedBounds(w));
 
@@ -636,7 +705,7 @@ public sealed partial class MainWindow : Window, IShell
         Reflow(before);
     }
 
-    private void Reflow(Dictionary<WebWindow, Bounds> before)
+    private void Reflow(Dictionary<DesktopWindow, Bounds> before)
     {
         foreach (var (window, old) in before)
         {
@@ -647,22 +716,20 @@ public sealed partial class MainWindow : Window, IShell
         }
     }
 
-    public bool CanDetach(WebWindow window) =>
+    public bool CanDetach(DesktopWindow window) =>
         _model.Enabled && _model.StageOf(window.Number)?.Windows.Count > 1;
 
-    public async void Detach(WebWindow window) => await ChangeAsync(() => _model.Detach(window.Number));
+    public async void Detach(DesktopWindow window) => await ChangeAsync(() => _model.Detach(window.Number));
 
-    public void Move(WebWindow window, Bounds bounds)
+    public void Move(DesktopWindow window, Bounds bounds)
     {
         window.Bounds = bounds.Clamp(_desktop.ActualWidth, _desktop.ActualHeight);
         Place(window);
     }
 
-    public void MoveFinished(WebWindow window)
+    public void MoveFinished(DesktopWindow window)
     {
-        if (window.IsPopup) return;
-        window.Web.LastBounds = window.Bounds;
-        Save();
+        if (window.SaveBounds(_settings)) Save();
     }
 
     public void SetContentFullScreen(WebWindow window, bool on)
@@ -749,7 +816,7 @@ public sealed partial class MainWindow : Window, IShell
         var refetch = edit.ResetIcon || (moved && !app.CustomIcon);
         if (refetch) Icons.Reset(app);
         if (edit.IconFile != null) await Icons.SetCustomAsync(app, edit.IconFile);
-        foreach (var window in _windows.Values.Where(w => w.Web == app && !w.IsPopup))
+        foreach (var window in _windows.Values.OfType<WebWindow>().Where(w => w.Web == app && !w.IsPopup))
         {
             if (moved) window.Core?.Navigate(app.Url); // the icon is fetched when the page loads
             if (refetch && !moved) window.RefreshIcon();
@@ -770,7 +837,7 @@ public sealed partial class MainWindow : Window, IShell
         _launchpad.Refresh();
         await ChangeAsync(() =>
         {
-            foreach (var window in _windows.Values.Where(w => w.Web == app).ToList()) Destroy(window);
+            foreach (var window in _windows.Values.OfType<WebWindow>().Where(w => w.Web == app).ToList()) Destroy(window);
         });
         try { File.Delete(AppPaths.Icon(app.Id)); }
         catch (IOException ex) { Log.Error("icon", ex); }
@@ -873,7 +940,7 @@ public sealed partial class MainWindow : Window, IShell
         if (_settings.SuspendMinutes <= 0) return;
         var limit = DateTime.UtcNow.AddMinutes(-_settings.SuspendMinutes);
         foreach (var window in _windows.Values.ToList())
-            if (window.HiddenSince < limit && !window.Web.KeepAwake)
+            if (window.HiddenSince < limit && !window.KeepAwake)
                 await window.SuspendAsync();
     }
 

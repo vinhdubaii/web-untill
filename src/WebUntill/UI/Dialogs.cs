@@ -155,7 +155,7 @@ public static class Dialogs
             panel.Children.Add(child);
         panel.Children.Add(new TextBlock
         {
-            Text = $"Phiên bản {Version} · Ctrl+Alt+D: luôn hiện / tự ẩn Dock · Ctrl+Alt+S: Stage Manager · Ctrl+Alt+L: Launchpad\n" +
+            Text = $"Phiên bản {Version} · Ctrl+Alt+D: luôn hiện / tự ẩn Dock · Ctrl+Alt+S: Stage Manager · Ctrl+Alt+L: Launchpad · Ctrl+Alt+F: Finder\n" +
                    "Ctrl+Alt+M: thu nhỏ · Ctrl+Alt+W: đóng · Ctrl+Alt+Q: thoát",
             FontSize = 12,
             Opacity = 0.7,

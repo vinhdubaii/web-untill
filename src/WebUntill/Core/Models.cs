@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace WebUntill;
 
 public sealed record Bounds(double X, double Y, double Width, double Height)
@@ -31,6 +33,9 @@ public sealed class WebApp
     public bool IconFull { get; set; }
     /// <summary>The user picked this icon, so never replace it.</summary>
     public bool CustomIcon { get; set; }
+    /// <summary>A page opened for one document (a Google shortcut from Finder). Never in the Launchpad, Dock or settings.</summary>
+    [JsonIgnore]
+    public bool Transient { get; set; }
 }
 
 public sealed class Settings
@@ -57,6 +62,10 @@ public sealed class Settings
     public bool Effects { get; set; } = true;
     public bool MagicLamp { get; set; } = true;
     public bool Wobbly { get; set; } = true;
+    /// <summary>Where the Finder window was last left.</summary>
+    public Bounds? FinderBounds { get; set; }
+    /// <summary>Finder shows a list instead of icons.</summary>
+    public bool FinderListView { get; set; }
 
     public bool IsPinned(WebApp app) => DockApps?.Contains(app.Id) == true;
 

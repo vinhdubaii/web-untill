@@ -33,9 +33,10 @@ Dữ liệu ở `%LOCALAPPDATA%\web-untill` vẫn dùng tiếp.
 | Tách cửa sổ khỏi nhóm | Chuột phải vào thanh tiêu đề |
 | Cài đặt, thoát | Chuột phải vào desktop hoặc biểu tượng Launchpad → **Cài đặt…** |
 | Bật / tắt Stage Manager | Chuột phải vào biểu tượng Launchpad, trong Cài đặt, hoặc `Ctrl+Alt+S` |
+| Mở Finder | Bấm biểu tượng Finder (đầu Dock), hoặc `Ctrl+Alt+F` |
 
 Phím tắt: `F11` toàn màn hình · `Ctrl+Alt+D` Dock luôn hiện / tự ẩn · `Ctrl+Alt+S` Stage Manager ·
-`Ctrl+Alt+L` Launchpad · `Ctrl+Alt+M` thu nhỏ · `Ctrl+Alt+W` đóng · `Ctrl+Alt+Q` thoát.
+`Ctrl+Alt+L` Launchpad · `Ctrl+Alt+F` Finder · `Ctrl+Alt+M` thu nhỏ · `Ctrl+Alt+W` đóng · `Ctrl+Alt+Q` thoát.
 
 **Dock** có ba kiểu hiện/ẩn như macOS (chọn trong Cài đặt):
 
@@ -51,6 +52,25 @@ cửa sổ phóng to cũng trượt theo khi Dock đổi kiểu.
 
 **Hiệu ứng:** Dock phóng to theo chuột, Magic Lamp khi thu nhỏ, Wobbly bản nhẹ khi kéo cửa sổ.
 Tắt từng cái trong Cài đặt.
+
+**Finder:** cửa sổ duyệt file kiểu macOS, nằm đầu Dock (icon là file `src/WebUntill/Assets/finder.png`; chưa có file thì dùng hình thư mục).
+Thanh bên có *Gần đây*, *Ứng dụng* (các web trong Launchpad), Desktop, Tài liệu, Tải về, OneDrive, Google Drive, các ổ đĩa và Thùng rác.
+Xem dạng biểu tượng hoặc danh sách (`Ctrl+1` / `Ctrl+2`), bấm tiêu đề cột để sắp xếp, gõ vào ô *Tìm kiếm* để lọc trong thư mục đang mở.
+Ảnh, video, PDF, Office… có ảnh xem trước do Windows tạo; file đám mây chưa tải về (OneDrive, Google Drive) hiện mờ kèm biểu tượng
+đám mây và không bị tải về chỉ vì được liệt kê. Bấm đúp một file `.gdoc`, `.gsheet`, `.gslides` thì mở tài liệu trong một cửa sổ web.
+
+| Việc trong Finder | Cách làm |
+|---|---|
+| Mở file / thư mục | Bấm đúp, hoặc `Enter` |
+| Quay lại / tiến tới / lên một cấp | `Alt+←` / `Alt+→` / `Alt+↑` (hoặc các nút trên thanh công cụ) |
+| Chọn nhiều | `Ctrl`+bấm, `Shift`+bấm, `Ctrl+A` |
+| Sao chép, cắt, dán | `Ctrl+C`, `Ctrl+X`, `Ctrl+V` (Windows tự hỏi khi trùng tên, không bao giờ ghi đè ngầm) |
+| Xóa | `Delete`: chuyển vào Thùng rác, không xóa vĩnh viễn |
+| Đổi tên | `F2` hoặc chuột phải → **Đổi tên** |
+| Thư mục mới | `Ctrl+Shift+N` hoặc chuột phải vào chỗ trống |
+| Tìm kiếm, tải lại | `Ctrl+F`, `F5` |
+
+Bộ nhớ tạm của Finder (sao chép / cắt) chỉ dùng được giữa các cửa sổ Finder, chưa chung với Explorer.
 
 **Launchpad:** web đã ghim luôn nằm trên Dock. Web chưa ghim chỉ hiện trên Dock khi đang mở và
 biến mất khi đóng hết cửa sổ, giống macOS. Icon của Launchpad là file `src/WebUntill/Assets/lp.png`.

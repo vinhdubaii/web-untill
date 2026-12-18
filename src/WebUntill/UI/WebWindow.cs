@@ -12,71 +12,35 @@ using Windows.Storage.Streams;
 namespace WebUntill;
 
 /// <summary>One macOS-like window hosting a WebView2, positioned on the desktop canvas.</summary>
-public sealed partial class WebWindow : Grid
+public sealed partial class WebWindow : DesktopWindow
 {
     private const double TitleHeight = 36;
 
-    [Flags]
-    private enum Drag { Move = 0, Left = 1, Right = 2, Bottom = 4 }
-
-    private sealed partial class Grip : Grid
-    {
-        public Grip(InputSystemCursorShape cursor)
-        {
-            ProtectedCursor = InputSystemCursor.Create(cursor);
-            Background = Ui.Clear;
-        }
-    }
-
-    private readonly IShell _shell;
     private readonly WebView2 _view = new();
-    private readonly Border _frame;
     private readonly Grid _titleBar;
     private readonly RowDefinition _titleRow = new() { Height = new GridLength(TitleHeight) };
     private readonly TextBlock _title;
     private readonly Button _back;
-    private readonly List<Grip> _grips = new();
-    private readonly Jelly _jelly;
     private bool _closed;
+    private bool _contentFullScreen;
     private bool _iconBusy;
     private int _iconAttempts;
 
-    public int Number { get; }
     public WebApp Web { get; }
     public bool IsPopup { get; }
-    public Bounds Bounds { get; set; } = new(0, 0, 900, 600);
-    public bool IsZoomed { get; set; }
-    public bool IsContentFullScreen { get; private set; }
-    public DateTime? HiddenSince { get; set; }
-    public BitmapImage? Thumbnail { get; private set; }
-    /// <summary>Full-size picture for Magic Lamp, kept only while minimized.</summary>
-    public WindowSnapshot? Snapshot { get; set; }
-    public bool IsClosing { get; set; }
-    /// <summary>Animations move the window through this transform, never through its layout.</summary>
-    public CompositeTransform Motion { get; } = new();
-    public string Title => _title.Text;
+    public override bool IsContentFullScreen => _contentFullScreen;
+    public override string Title => _title.Text;
+    public override string DockKey => "app:" + Web.Id;
+    public override string IconStamp => Icons.Stamp(Web);
+    public override bool KeepAwake => Web.KeepAwake;
     public CoreWebView2? Core => _closed ? null : _view.CoreWebView2;
 
-    public WebWindow(IShell shell, WebApp web, int number, bool isPopup)
+    public WebWindow(IShell shell, WebApp web, int number, bool isPopup) : base(shell, number)
     {
-        _shell = shell;
         Web = web;
-        Number = number;
         IsPopup = isPopup;
-        Visibility = Visibility.Collapsed;
-        RenderTransform = Motion;
-        _jelly = new Jelly(Motion);
 
-        var lights = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            Margin = new Thickness(12, 0, 12, 0),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        lights.Children.Add(Light(Ui.Brush(255, 255, 95, 87), "Đóng", () => shell.Close(this)));
-        lights.Children.Add(Light(Ui.Brush(255, 254, 188, 46), "Thu nhỏ xuống Dock", () => shell.Minimize(this)));
-        lights.Children.Add(Light(Ui.Brush(255, 40, 200, 64), "Phóng to / thu lại", () => shell.ToggleZoom(this)));
+        var lights = CreateTrafficLights(new Thickness(12, 0, 12, 0));
 
         _title = new TextBlock
         {
@@ -104,7 +68,7 @@ public sealed partial class WebWindow : Grid
         Grid.SetColumn(_title, 1);
         Grid.SetColumn(tools, 2);
         MakeDraggable(_titleBar, Drag.Move);
-        _titleBar.DoubleTapped += (_, _) => shell.ToggleZoom(this);
+        _titleBar.DoubleTapped += (_, _) => Shell.ToggleZoom(this);
         _titleBar.RightTapped += (_, e) => ShowTitleMenu(e);
 
         var body = new Grid();
@@ -114,29 +78,9 @@ public sealed partial class WebWindow : Grid
         body.Children.Add(_view);
         Grid.SetRow(_view, 1);
 
-        _frame = new Border
-        {
-            Child = body,
-            CornerRadius = new CornerRadius(10),
-            BorderThickness = new Thickness(1),
-            Background = Ui.Brush(255, 30, 30, 30),
-        };
-        Children.Add(_frame);
-
-        AddGrip(Drag.Left, InputSystemCursorShape.SizeWestEast,
-            HorizontalAlignment.Left, VerticalAlignment.Stretch, 6, double.NaN, new(0, TitleHeight, 0, 12));
-        AddGrip(Drag.Right, InputSystemCursorShape.SizeWestEast,
-            HorizontalAlignment.Right, VerticalAlignment.Stretch, 6, double.NaN, new(0, TitleHeight, 0, 12));
-        AddGrip(Drag.Bottom, InputSystemCursorShape.SizeNorthSouth,
-            HorizontalAlignment.Stretch, VerticalAlignment.Bottom, double.NaN, 6, new(12, 0, 12, 0));
-        AddGrip(Drag.Left | Drag.Bottom, InputSystemCursorShape.SizeNortheastSouthwest,
-            HorizontalAlignment.Left, VerticalAlignment.Bottom, 12, 12, new(0));
-        AddGrip(Drag.Right | Drag.Bottom, InputSystemCursorShape.SizeNorthwestSoutheast,
-            HorizontalAlignment.Right, VerticalAlignment.Bottom, 12, 12, new(0));
-
-        // Clicking anywhere, including inside the page, brings the window forward.
-        AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => shell.Focus(this)), true);
-        GotFocus += (_, _) => shell.Focus(this);
+        Chrome.Child = body;
+        Chrome.Background = Ui.Brush(255, 30, 30, 30);
+        AddResizeGrips(TitleHeight);
     }
 
     public async Task StartAsync(string? url)
@@ -160,7 +104,7 @@ public sealed partial class WebWindow : Grid
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(24),
             };
-            var body = (Grid)_frame.Child;
+            var body = (Grid)Chrome.Child;
             body.Children.Add(message);
             Grid.SetRow(message, 1);
         }
@@ -171,9 +115,9 @@ public sealed partial class WebWindow : Grid
         core.DocumentTitleChanged += (_, _) =>
             _title.Text = string.IsNullOrWhiteSpace(core.DocumentTitle) ? Web.Name : core.DocumentTitle;
         core.HistoryChanged += (_, _) => _back.IsEnabled = core.CanGoBack;
-        core.WindowCloseRequested += (_, _) => _shell.Close(this);
+        core.WindowCloseRequested += (_, _) => Shell.Close(this);
         core.ContainsFullScreenElementChanged += (_, _) =>
-            _shell.SetContentFullScreen(this, core.ContainsFullScreenElement);
+            Shell.SetContentFullScreen(this, core.ContainsFullScreenElement);
         core.NavigationCompleted += (_, _) => UpdateIcon(core);
         core.FaviconChanged += (_, _) => UpdateIcon(core);
         core.ProcessFailed += (_, e) =>
@@ -190,7 +134,7 @@ public sealed partial class WebWindow : Grid
         var deferral = e.GetDeferral();
         try
         {
-            var popup = await _shell.OpenPopupAsync(this);
+            var popup = await Shell.OpenPopupAsync(this);
             if (popup?.Core is { } core) e.NewWindow = core;
             e.Handled = true;
         }
@@ -207,12 +151,12 @@ public sealed partial class WebWindow : Grid
     private async void UpdateIcon(CoreWebView2 core)
     {
         // A few tries per window: a site may only declare its icon after signing in.
-        if (_closed || IsPopup || _iconBusy || _iconAttempts >= 3) return;
+        if (_closed || IsPopup || Web.Transient || _iconBusy || _iconAttempts >= 3) return;
         _iconBusy = true;
         try
         {
             _iconAttempts++;
-            if (await Icons.RefreshAsync(Web, core)) _shell.IconChanged();
+            if (await Icons.RefreshAsync(Web, core)) Shell.IconChanged();
         }
         catch (Exception ex)
         {
@@ -230,18 +174,7 @@ public sealed partial class WebWindow : Grid
         if (Core is { } core) UpdateIcon(core);
     }
 
-    /// <summary>Stops any motion and puts the window back where its layout says.</summary>
-    public void ResetMotion()
-    {
-        Animator.Cancel(this);
-        _jelly.Stop();
-        Motion.ScaleX = Motion.ScaleY = 1;
-        Motion.TranslateX = Motion.TranslateY = 0;
-        Opacity = 1;
-    }
-
-    /// <summary>Pictures for the Stage strip and Dock. Call while the window is still visible.</summary>
-    public async Task CaptureAsync(bool fullSize = false)
+    public override async Task CaptureAsync(bool fullSize = false)
     {
         Snapshot = null;
         if (Core is not { } core) return;
@@ -277,7 +210,7 @@ public sealed partial class WebWindow : Grid
         }
     }
 
-    public async Task SuspendAsync()
+    public override async Task SuspendAsync()
     {
         try
         {
@@ -290,46 +223,43 @@ public sealed partial class WebWindow : Grid
         }
     }
 
-    public void Resume()
+    public override void Resume()
     {
         if (Core is { IsSuspended: true } core) core.Resume();
     }
 
-    public void FocusPage() => _view.Focus(FocusState.Programmatic);
+    public override void FocusContent() => _view.Focus(FocusState.Programmatic);
 
-    public void SetFocused(bool focused)
+    public override FrameworkElement CreateIcon(double size) => Icons.Create(Web, size);
+
+    public override void SetFocused(bool focused)
     {
-        _frame.BorderBrush = focused ? Ui.Brush(120, 255, 255, 255) : Ui.Brush(50, 255, 255, 255);
+        base.SetFocused(focused);
         _title.Opacity = focused ? 1 : 0.55;
+    }
+
+    public override bool SaveBounds(Settings settings)
+    {
+        if (IsPopup || Web.Transient) return false;
+        Web.LastBounds = Bounds;
+        return true;
     }
 
     public void SetContentFullScreen(bool on)
     {
-        IsContentFullScreen = on;
+        _contentFullScreen = on;
         _titleRow.Height = new GridLength(on ? 0 : TitleHeight);
         _titleBar.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
-        _frame.CornerRadius = new CornerRadius(on ? 0 : 10);
-        _frame.BorderThickness = new Thickness(on ? 0 : 1);
-        foreach (var grip in _grips) grip.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+        SetFrameless(on);
     }
 
-    public void Shutdown()
+    public override void Shutdown()
     {
         if (_closed) return;
         _closed = true;
         ResetMotion();
         Snapshot = null;
         _view.Close();
-    }
-
-    private static Button Light(Microsoft.UI.Xaml.Media.Brush color, string tip, Action run)
-    {
-        var button = Ui.Plain("", color);
-        button.Width = button.Height = 13;
-        button.CornerRadius = new CornerRadius(7);
-        ToolTipService.SetToolTip(button, tip);
-        button.Click += (_, _) => run();
-        return button;
     }
 
     private static Button Tool(string glyph, string tip, Action run)
@@ -344,79 +274,10 @@ public sealed partial class WebWindow : Grid
     private void ShowTitleMenu(RightTappedRoutedEventArgs e)
     {
         var menu = new MenuFlyout();
-        menu.Items.Add(Ui.Item("Tách thành nhóm riêng", () => _shell.Detach(this), _shell.CanDetach(this)));
-        menu.Items.Add(Ui.Item("Thu nhỏ", () => _shell.Minimize(this)));
-        menu.Items.Add(Ui.Item("Đóng", () => _shell.Close(this)));
+        menu.Items.Add(Ui.Item("Tách thành nhóm riêng", () => Shell.Detach(this), Shell.CanDetach(this)));
+        menu.Items.Add(Ui.Item("Thu nhỏ", () => Shell.Minimize(this)));
+        menu.Items.Add(Ui.Item("Đóng", () => Shell.Close(this)));
         menu.ShowAt(_titleBar, e.GetPosition(_titleBar));
         e.Handled = true;
-    }
-
-    private void AddGrip(Drag kind, InputSystemCursorShape cursor, HorizontalAlignment h, VerticalAlignment v,
-        double width, double height, Thickness margin)
-    {
-        var grip = new Grip(cursor)
-        {
-            HorizontalAlignment = h,
-            VerticalAlignment = v,
-            Width = width,
-            Height = height,
-            Margin = margin,
-        };
-        MakeDraggable(grip, kind);
-        _grips.Add(grip);
-        Children.Add(grip);
-    }
-
-    private void MakeDraggable(FrameworkElement handle, Drag kind)
-    {
-        Point? start = null;
-        Point last = default;
-        var origin = Bounds;
-
-        handle.PointerPressed += (_, e) =>
-        {
-            if (IsZoomed || IsContentFullScreen) return;
-            var point = e.GetCurrentPoint(_shell.Surface);
-            if (!point.Properties.IsLeftButtonPressed) return;
-            origin = _shell.DisplayedBounds(this);
-            if (!handle.CapturePointer(e.Pointer)) return;
-            start = last = point.Position;
-            if (kind != Drag.Move || !_shell.Wobbly) return;
-            Animator.Cancel(this);
-            _jelly.Grab(point.Position.X - origin.X);
-        };
-        handle.PointerMoved += (_, e) =>
-        {
-            if (start is not { } from) return;
-            var now = e.GetCurrentPoint(_shell.Surface).Position;
-            var (dx, dy) = (now.X - from.X, now.Y - from.Y);
-            if (dx == 0 && dy == 0) return;
-            _shell.Move(this, Apply(kind, origin, dx, dy));
-            if (kind == Drag.Move && _shell.Wobbly) _jelly.Push(now.X - last.X, now.Y - last.Y);
-            last = now;
-        };
-        void End()
-        {
-            if (start is null) return;
-            start = null;
-            _jelly.Release();
-            _shell.MoveFinished(this);
-        }
-        handle.PointerReleased += (_, e) => { handle.ReleasePointerCapture(e.Pointer); End(); };
-        handle.PointerCaptureLost += (_, _) => End();
-    }
-
-    private static Bounds Apply(Drag kind, Bounds o, double dx, double dy)
-    {
-        if (kind == Drag.Move) return o with { X = o.X + dx, Y = o.Y + dy };
-        var (x, width, height) = (o.X, o.Width, o.Height);
-        if (kind.HasFlag(Drag.Right)) width = Math.Max(WebUntill.Bounds.MinWidth, o.Width + dx);
-        if (kind.HasFlag(Drag.Left))
-        {
-            width = Math.Max(WebUntill.Bounds.MinWidth, o.Width - dx);
-            x = o.X + o.Width - width;
-        }
-        if (kind.HasFlag(Drag.Bottom)) height = Math.Max(WebUntill.Bounds.MinHeight, o.Height + dy);
-        return new Bounds(x, o.Y, width, height);
     }
 }

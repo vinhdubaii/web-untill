@@ -9,17 +9,21 @@ namespace WebUntill;
 public interface IShell
 {
     UIElement Surface { get; }
+    /// <summary>Handle of the desktop window, the owner of Windows' own file dialogs.</summary>
+    IntPtr Handle { get; }
     bool Wobbly { get; }
-    Bounds DisplayedBounds(WebWindow window);
-    void Focus(WebWindow window);
-    void Close(WebWindow window);
-    void Minimize(WebWindow window);
-    void Restore(WebWindow window);
-    void ToggleZoom(WebWindow window);
-    void Detach(WebWindow window);
-    bool CanDetach(WebWindow window);
-    void Move(WebWindow window, Bounds bounds);
-    void MoveFinished(WebWindow window);
+    IReadOnlyList<WebApp> Apps { get; }
+    bool FinderListView { get; set; }
+    Bounds DisplayedBounds(DesktopWindow window);
+    void Focus(DesktopWindow window);
+    void Close(DesktopWindow window);
+    void Minimize(DesktopWindow window);
+    void Restore(DesktopWindow window);
+    void ToggleZoom(DesktopWindow window);
+    void Detach(DesktopWindow window);
+    bool CanDetach(DesktopWindow window);
+    void Move(DesktopWindow window, Bounds bounds);
+    void MoveFinished(DesktopWindow window);
     Task<WebWindow?> OpenPopupAsync(WebWindow opener);
     void SetContentFullScreen(WebWindow window, bool on);
     void IconChanged();
@@ -33,6 +37,9 @@ public interface IShell
     void MovePinned(WebApp app, int delta);
     bool IsPinned(WebApp app);
     void SetPinned(WebApp app, bool pinned);
+    void OpenFinder();
+    void OpenFinderNew();
+    void OpenDocument(GoogleDoc doc);
     void ToggleLaunchpad();
     bool StageManagerOn { get; }
     void ActivateStage(int stageId);

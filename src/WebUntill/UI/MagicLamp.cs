@@ -14,6 +14,7 @@ namespace WebUntill;
 /// <summary>
 /// Pictures of a minimized window, kept in ordinary memory until it comes back:
 /// the XAML title bar as raw pixels and the web page as a PNG. GPU textures only exist while animating.
+/// A window without a separate title bar (Finder) has <c>TitleHeight</c> 0 and one PNG of the whole window.
 /// </summary>
 public sealed record WindowSnapshot(byte[] TitlePixels, int TitleWidth, int TitlePixelHeight,
     double TitleHeight, byte[] Page);
@@ -25,7 +26,7 @@ public sealed record WindowSnapshot(byte[] TitlePixels, int TitleWidth, int Titl
 public static class MagicLamp
 {
     private const double Milliseconds = 560;
-    private const float CornerRadius = 10; // same as the frame of WebWindow
+    private const float CornerRadius = 10; // same as the frame of DesktopWindow
 
     private static readonly Lazy<byte[]> Shader = new(LoadShader);
 
@@ -139,24 +140,29 @@ public static class MagicLamp
     {
         using var stream = new MemoryStream(snapshot.Page).AsRandomAccessStream();
         using var page = await CanvasBitmap.LoadAsync(device, stream, dpi);
-        using var title = CanvasBitmap.CreateFromBytes(device, snapshot.TitlePixels, snapshot.TitleWidth,
-            snapshot.TitlePixelHeight, DirectXPixelFormat.B8G8R8A8UIntNormalized, dpi);
+        var hasTitle = snapshot.TitleHeight > 0 && snapshot.TitlePixels.Length > 0;
+        using var title = hasTitle
+            ? CanvasBitmap.CreateFromBytes(device, snapshot.TitlePixels, snapshot.TitleWidth,
+                snapshot.TitlePixelHeight, DirectXPixelFormat.B8G8R8A8UIntNormalized, dpi)
+            : null;
+        var titleHeight = hasTitle ? snapshot.TitleHeight : 0;
 
         var picture = new CanvasRenderTarget(device, (float)Math.Max(screen.Width, window.Width),
             (float)Math.Max(screen.Height, window.Height), dpi);
         using var drawing = picture.CreateDrawingSession();
         drawing.Clear(Colors.Transparent);
 
-        // Laid out like WebWindow: rounded frame, 1px border, title bar, then the page.
+        // Laid out like the real window: rounded frame, 1px border, title bar (if it has one), then the body.
         var frame = new Rect(0, 0, window.Width, window.Height);
         using var corners = CanvasGeometry.CreateRoundedRectangle(drawing, frame, CornerRadius, CornerRadius);
         using var clip = drawing.CreateLayer(1, corners);
         drawing.FillRectangle(frame, Color.FromArgb(255, 30, 30, 30));
 
         var width = Math.Max(1, window.Width - 2);
-        var titleBar = new Rect(1, 1, width, snapshot.TitleHeight);
-        var body = new Rect(1, 1 + snapshot.TitleHeight, width, Math.Max(1, window.Height - snapshot.TitleHeight - 2));
-        drawing.DrawImage(title, titleBar, title.Bounds, 1, CanvasImageInterpolation.HighQualityCubic);
+        var titleBar = new Rect(1, 1, width, titleHeight);
+        var body = new Rect(1, 1 + titleHeight, width, Math.Max(1, window.Height - titleHeight - 2));
+        if (title != null)
+            drawing.DrawImage(title, titleBar, title.Bounds, 1, CanvasImageInterpolation.HighQualityCubic);
         drawing.DrawImage(page, body, page.Bounds, 1, CanvasImageInterpolation.HighQualityCubic);
         return picture;
     }

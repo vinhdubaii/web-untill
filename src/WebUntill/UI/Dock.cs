@@ -42,8 +42,8 @@ public sealed class Dock
     private List<Item> _shown = new();
     private readonly List<Item> _exiting = new(); // gone from the Dock, still closing their gap
     // Windows flying into or out of their slot: it stays open, but empty, until they land.
-    private readonly HashSet<WebWindow> _reserved = new();
-    private List<WebWindow> _windows = new(); // the window slots as last shown
+    private readonly HashSet<DesktopWindow> _reserved = new();
+    private List<DesktopWindow> _windows = new(); // the window slots as last shown
     private readonly StackPanel _items = new()
     {
         Orientation = Orientation.Horizontal,
@@ -140,25 +140,30 @@ public sealed class Dock
         Root.Opacity = Math.Clamp(_reveal * 2.5, 0, 1);
     }
 
-    public void Reserve(WebWindow window) => _reserved.Add(window);
+    public void Reserve(DesktopWindow window) => _reserved.Add(window);
 
-    public void Release(WebWindow window) => _reserved.Remove(window);
+    public void Release(DesktopWindow window) => _reserved.Remove(window);
 
     public void ReleaseAll() => _reserved.Clear();
 
     // Items are reused between updates so that hover and bounce animations survive.
-    public void Rebuild(IReadOnlyList<WebApp> apps, ISet<string> running, IReadOnlyList<WebWindow> minimized)
+    public void Rebuild(IReadOnlyList<WebApp> apps, ISet<string> running, IReadOnlyList<DesktopWindow> minimized)
     {
         var wanted = new List<Item>();
 
+        // Like macOS: Finder first, then Launchpad.
+        var finder = Get("finder", () => Entry("finder", _shell.OpenFinder, FinderMenu()));
+        Update(finder, "Finder", "finder", () => AssetIcon("finder.png", "\uE8B7"), running.Contains("finder"));
+        wanted.Add(finder);
+
         var launchpad = Get("launchpad", () => Entry("launchpad", _shell.ToggleLaunchpad, LaunchpadMenu()));
-        Update(launchpad, "Launchpad", "launchpad", LaunchpadIcon, false);
+        Update(launchpad, "Launchpad", "launchpad", () => AssetIcon("lp.png", "\uE71D"), false);
         wanted.Add(launchpad);
 
         foreach (var app in apps)
         {
             var item = Get("app:" + app.Id, () => Entry("app:" + app.Id, () => _shell.Open(app), AppMenu(app)));
-            Update(item, app.Name, Icons.Stamp(app), () => Icons.Create(app, IconSize), running.Contains(app.Id));
+            Update(item, app.Name, Icons.Stamp(app), () => Icons.Create(app, IconSize), running.Contains("app:" + app.Id));
             wanted.Add(item);
         }
 
@@ -175,7 +180,7 @@ public sealed class Dock
             {
                 var key = "win:" + window.Number;
                 var item = Get(key, () => Entry(key, () => _shell.Restore(window), WindowMenu(window)));
-                var stamp = $"{window.Thumbnail?.GetHashCode()}|{Icons.Stamp(window.Web)}";
+                var stamp = $"{window.Thumbnail?.GetHashCode()}|{window.IconStamp}";
                 Update(item, window.Title, stamp, () => Preview(window), false);
                 var reserved = _reserved.Contains(window);
                 item.Hidden = reserved;
@@ -571,7 +576,15 @@ public sealed class Dock
         return menu;
     }
 
-    private MenuFlyout WindowMenu(WebWindow window)
+    private MenuFlyout FinderMenu()
+    {
+        var menu = new MenuFlyout();
+        menu.Items.Add(Ui.Item("Mở Finder", _shell.OpenFinder));
+        menu.Items.Add(Ui.Item("Cửa sổ Finder mới", _shell.OpenFinderNew));
+        return menu;
+    }
+
+    private MenuFlyout WindowMenu(DesktopWindow window)
     {
         var menu = new MenuFlyout();
         menu.Items.Add(Ui.Item("Mở lại", () => _shell.Restore(window)));
@@ -579,11 +592,11 @@ public sealed class Dock
         return menu;
     }
 
-    // Assets/lp.png next to the exe; a plain glyph until that file is there.
-    private static FrameworkElement LaunchpadIcon()
+    // A picture in Assets next to the exe (lp.png, finder.png); a plain glyph until that file is there.
+    private static FrameworkElement AssetIcon(string file, string glyph)
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Assets", "lp.png");
-        if (!File.Exists(path)) return Glyph("\uE71D");
+        var path = Path.Combine(AppContext.BaseDirectory, "Assets", file);
+        if (!File.Exists(path)) return Glyph(glyph);
         return new Image
         {
             Width = IconSize,
@@ -607,7 +620,7 @@ public sealed class Dock
         Child = new FontIcon { Glyph = glyph, FontSize = 20 },
     };
 
-    private static FrameworkElement Preview(WebWindow window)
+    private static FrameworkElement Preview(DesktopWindow window)
     {
         var grid = new Grid { Width = 72, Height = IconSize };
         grid.Children.Add(new Border
@@ -617,7 +630,7 @@ public sealed class Dock
                 ? new ImageBrush { ImageSource = shot, Stretch = Stretch.UniformToFill }
                 : Ui.Brush(255, 60, 60, 64),
         });
-        var icon = Icons.Create(window.Web, 20);
+        var icon = window.CreateIcon(20);
         icon.HorizontalAlignment = HorizontalAlignment.Right;
         icon.VerticalAlignment = VerticalAlignment.Bottom;
         grid.Children.Add(icon);

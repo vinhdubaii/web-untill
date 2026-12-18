@@ -188,5 +188,128 @@ Check(Updater.Parse(insecure.RootElement, "26.12.3") is null, "release: only htt
 using var junk = System.Text.Json.JsonDocument.Parse("[1,2]");
 Check(Updater.Parse(junk.RootElement, "26.12.3") is null, "release: bad input");
 
+// Finder: natural order
+var natural = new[] { "file10.txt", "file2.txt", "File1.txt", "a", "10", "9", "file02.txt" };
+Array.Sort(natural, NaturalComparer.Instance);
+Check(natural.SequenceEqual(new[] { "9", "10", "a", "File1.txt", "file02.txt", "file2.txt", "file10.txt" }), "natural order: numbers by value");
+Check(NaturalComparer.Instance.Compare("abc", "ABC") == 0 && NaturalComparer.Instance.Compare("a1", "a") > 0, "natural order: case-insensitive, shorter first");
+Check(NaturalComparer.Instance.Compare("x99999999999999999999999", "x100000000000000000000000") < 0, "natural order: huge numbers do not overflow");
+
+// Finder: history
+var history = new NavHistory<string>();
+Check(!history.HasCurrent && !history.CanGoBack && !history.CanGoForward && !history.Back(), "history: empty");
+history.Go("a");
+history.Go("b");
+history.Go("b");
+history.Go("c");
+Check(history.Current == "c" && history.CanGoBack && !history.CanGoForward, "history: go (same place twice counts once)");
+Check(history.Back() && history.Back() && history.Current == "a" && !history.Back(), "history: back to the start");
+Check(history.Forward() && history.Current == "b" && history.CanGoForward, "history: forward");
+history.Go("d");
+Check(history.Current == "d" && !history.CanGoForward && history.Back() && history.Current == "b", "history: new place drops the forward list");
+var longHistory = new NavHistory<int>();
+for (var i = 0; i < 250; i++) longHistory.Go(i);
+var steps = 0;
+while (longHistory.Back()) steps++;
+Check(steps == 99 && longHistory.Current == 150, "history: keeps the last 100 places");
+
+// Finder: selection
+var sel = new Selection();
+sel.Click(2, ctrl: false, shift: false);
+sel.Click(5, ctrl: false, shift: true);
+Check(sel.Indices.SequenceEqual(new[] { 2, 3, 4, 5 }) && sel.Anchor == 2 && sel.Active == 5, "selection: shift range");
+sel.Click(8, ctrl: true, shift: false);
+Check(sel.Count == 5 && sel.Contains(8) && sel.Anchor == 8, "selection: ctrl adds");
+sel.Click(3, ctrl: true, shift: false);
+Check(!sel.Contains(3) && sel.Count == 4, "selection: ctrl toggles off");
+sel.Click(1, ctrl: false, shift: false);
+Check(sel.Indices.SequenceEqual(new[] { 1 }), "selection: plain click replaces");
+sel.Click(0, ctrl: false, shift: true);
+Check(sel.Indices.SequenceEqual(new[] { 0, 1 }), "selection: shift goes back from the anchor");
+sel.SelectAll(4);
+Check(sel.Count == 4, "selection: select all");
+sel.Clear();
+Check(sel.Count == 0 && sel.Active == -1, "selection: clear");
+
+// Finder: sorting and kinds
+var when = new DateTime(2026, 1, 1);
+FinderEntry Entry(string name, bool folder = false, long size = 0, int day = 0) => new()
+{
+    Name = name, FullPath = "/x/" + name, IsFolder = folder, Size = size, Modified = when.AddDays(day),
+};
+var mixed = new[] { Entry("b.txt", size: 5, day: 2), Entry("Zeta", folder: true), Entry("a10.png", size: 50, day: 1), Entry("a2.png", size: 7, day: 3), Entry("Alpha", folder: true) };
+Check(FileSorting.Sort(mixed, SortKey.Name, true).Select(e => e.Name).SequenceEqual(new[] { "Alpha", "Zeta", "a2.png", "a10.png", "b.txt" }), "sort: name, folders first");
+Check(FileSorting.Sort(mixed, SortKey.Name, false).Select(e => e.Name).SequenceEqual(new[] { "Zeta", "Alpha", "b.txt", "a10.png", "a2.png" }), "sort: name descending keeps folders first");
+Check(FileSorting.Sort(mixed, SortKey.Size, false).Select(e => e.Name).Take(4).SequenceEqual(new[] { "Zeta", "Alpha", "a10.png", "a2.png" }), "sort: size");
+Check(FileSorting.Sort(mixed, SortKey.Modified, true).Select(e => e.Name).Skip(2).SequenceEqual(new[] { "a10.png", "b.txt", "a2.png" }), "sort: date modified");
+Check(FileKinds.Kind(Entry("x.PNG")) == "Ảnh PNG" && FileKinds.Kind(Entry("x", folder: true)) == "Thư mục" && FileKinds.Kind(Entry("x.abc")) == "Tệp ABC" && FileKinds.Kind(Entry("x")) == "Tệp", "kinds");
+Check(FileKinds.WantsThumbnail(Entry("x.jpg")) && !FileKinds.WantsThumbnail(Entry("x.txt")) && !FileKinds.WantsThumbnail(Entry("x.jpg") with { IsPlaceholder = true }), "thumbnails: not for cloud placeholders");
+Check(SizeFormat.Format(0) == "0 byte" && SizeFormat.Format(1023) == "1023 byte" && SizeFormat.Format(1536) == "1,5 KB"
+      && SizeFormat.Format(340 * 1024) == "340 KB" && SizeFormat.Format(5L * 1024 * 1024 * 1024) == "5,0 GB", "size format");
+
+// Finder: names
+Check(FileNames.Validate("báo cáo.docx") == null && FileNames.Validate("a b") == null && FileNames.Validate(".gitignore") == null, "name: valid");
+Check(FileNames.Validate("") != null && FileNames.Validate("   ") != null && FileNames.Validate(null) != null, "name: empty");
+Check(FileNames.Validate("a/b") != null && FileNames.Validate("a:b") != null && FileNames.Validate("a?") != null && FileNames.Validate("a\"b") != null, "name: forbidden characters");
+Check(FileNames.Validate("a.") != null && FileNames.Validate("a ") != null && FileNames.Validate("..") != null, "name: trailing dot or space");
+Check(FileNames.Validate("CON") != null && FileNames.Validate("nul.txt") != null && FileNames.Validate("com1") != null && FileNames.Validate("console") == null, "name: reserved names");
+Check(FileNames.Validate(new string('a', 256)) != null && FileNames.Validate(new string('a', 255)) == null, "name: length");
+var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Thư mục mới", "Thư mục mới 2", "cv.pdf", "cv 2.pdf" };
+Check(FileNames.Unique("Thư mục mới", taken.Contains, true) == "Thư mục mới 3", "unique: folder");
+Check(FileNames.Unique("cv.pdf", taken.Contains, false) == "cv 3.pdf" && FileNames.Unique("new.txt", taken.Contains, false) == "new.txt", "unique: file keeps its extension");
+Check(FileNames.StemLength("report.final.docx", false) == 12 && FileNames.StemLength("a.b", true) == 3 && FileNames.StemLength(".env", false) == 4, "rename selects the stem");
+
+// Finder: paths
+var work = Path.Combine(Path.GetTempPath(), "wu-" + Guid.NewGuid().ToString("N"));
+var below = Path.Combine(work, "a", "b");
+Check(PathRules.IsSameOrInside(work, below) && PathRules.IsSameOrInside(work, work) && PathRules.IsSameOrInside(work + Path.DirectorySeparatorChar, below), "paths: inside");
+Check(!PathRules.IsSameOrInside(Path.Combine(work, "a"), Path.Combine(work, "ab")) && !PathRules.IsSameOrInside(below, work), "paths: a sibling with the same prefix is not inside");
+Check(PathRules.IsSameOrInside(work.ToUpperInvariant(), below.ToLowerInvariant()) == OperatingSystem.IsWindows() || !OperatingSystem.IsWindows(), "paths: case does not matter on Windows");
+Check(PathRules.Parent(below) == Path.Combine(work, "a") && PathRules.SameFolder(work, work + Path.DirectorySeparatorChar), "paths: parent and same folder");
+var sourceFolder = new FinderEntry { Name = "a", FullPath = Path.Combine(work, "a"), IsFolder = true };
+var sourceFile = new FinderEntry { Name = "f.txt", FullPath = Path.Combine(work, "f.txt") };
+Check(PathRules.CheckTransfer(new[] { sourceFolder }, below) != null && PathRules.CheckTransfer(new[] { sourceFolder }, sourceFolder.FullPath) != null, "transfer: folder into itself or below is refused");
+Check(PathRules.CheckTransfer(new[] { sourceFolder, sourceFile }, Path.Combine(work, "other")) == null && PathRules.CheckTransfer(new[] { sourceFile }, Path.Combine(work, "a")) == null, "transfer: other targets are fine");
+
+// Finder: Google shortcuts
+const string docId = "1AbCdEfGhIjKlMnOpQrStUvWxYz-_0123456789";
+var gdoc = GoogleShortcut.Parse("Báo cáo.gdoc", "{\"url\": \"https://docs.google.com/open?id=" + docId + "\", \"doc_id\": \"" + docId + "\", \"email\": \"a@b.c\"}");
+Check(gdoc is { Title: "Báo cáo" } && gdoc.Url == "https://docs.google.com/document/d/" + docId + "/edit", "gdoc: from doc_id");
+Check(GoogleShortcut.Parse("b.gsheet", "{\"doc_id\":\"" + docId + "\"}")?.Url == "https://docs.google.com/spreadsheets/d/" + docId + "/edit", "gsheet url");
+Check(GoogleShortcut.Parse("c.GSLIDES", "{\"doc_id\":\"" + docId + "\"}")?.Url == "https://docs.google.com/presentation/d/" + docId + "/edit", "gslides url, extension in any case");
+Check(GoogleShortcut.Parse("d.gdoc", "{\"url\":\"https://docs.google.com/document/d/" + docId + "/edit?usp=drivesdk\"}")?.Id == docId, "gdoc: id from url when doc_id is missing");
+Check(GoogleShortcut.Parse("e.gdoc", "{\"url\":\"https://docs.google.com/open?id=" + docId + "\"}")?.Id == docId, "gdoc: id from open?id=");
+Check(GoogleShortcut.Parse("f.gdoc", "{\"url\":\"https://evil.example/document/d/" + docId + "/edit\"}") is null, "gdoc: other hosts are ignored");
+Check(GoogleShortcut.Parse("g.gdoc", "{\"doc_id\":\"../../x\"}") is null && GoogleShortcut.Parse("g.gdoc", "{\"doc_id\":\"abc\"}") is null, "gdoc: bad ids");
+Check(GoogleShortcut.Parse("h.gdoc", "{\"doc_id\":\"" + docId + "/edit?x=1#\"}") is null, "gdoc: id with url characters");
+Check(GoogleShortcut.Parse("i.gdoc", "not json") is null && GoogleShortcut.Parse("i.gdoc", "[1]") is null && GoogleShortcut.Parse("i.gdoc", "{}") is null && GoogleShortcut.Parse("i.txt", "{\"doc_id\":\"" + docId + "\"}") is null, "gdoc: not a shortcut");
+Check(GoogleShortcut.Parse("j.gdoc", "{\"doc_id\":\"" + docId + "\",\"pad\":\"" + new string('x', 70_000) + "\"}") is null, "gdoc: oversized file");
+Check(GoogleShortcut.IsAllowed("https://docs.google.com/document/d/x/edit") && !GoogleShortcut.IsAllowed("http://docs.google.com/") && !GoogleShortcut.IsAllowed("https://docs.google.com.evil.com/")
+      && !GoogleShortcut.IsAllowed("https://user@docs.google.com/") && !GoogleShortcut.IsAllowed("https://docs.google.com:8443/") && !GoogleShortcut.IsAllowed("javascript:alert(1)"), "gdoc: allowed destinations");
+
+// Finder: folder listing, on throwaway files only
+Directory.CreateDirectory(Path.Combine(work, "Thư mục", "bên trong"));
+File.WriteAllText(Path.Combine(work, "a.txt"), "hello");
+File.WriteAllText(Path.Combine(work, ".hidden"), "x");
+File.WriteAllText(Path.Combine(work, "Thư mục", "sub.txt"), "x");
+var listing = FolderLister.List(work, CancellationToken.None);
+Check(listing.Error == ListError.None && listing.Entries.Select(e => e.Name).OrderBy(n => n, StringComparer.Ordinal).SequenceEqual(new[] { "Thư mục", "a.txt" }), "list: hidden entries are left out, nothing below is read");
+Check(listing.Entries.First(e => e.Name == "a.txt") is { IsFolder: false, Size: 5 } && listing.Entries.First(e => e.IsFolder).FullPath == Path.Combine(work, "Thư mục"), "list: size and full path");
+Check(FolderLister.List(Path.Combine(work, "không-có"), CancellationToken.None).Error == ListError.NotFound, "list: missing folder");
+var cancelled = new CancellationTokenSource();
+cancelled.Cancel();
+var cancelledOk = false;
+try { FolderLister.List(work, cancelled.Token); } catch (OperationCanceledException) { cancelledOk = true; }
+Check(cancelledOk, "list: cancel");
+Check(FolderLister.IsPlaceholder((FileAttributes)0x00400000) && FolderLister.IsPlaceholder((FileAttributes)0x00040000) && !FolderLister.IsPlaceholder(FileAttributes.Archive | FileAttributes.ReadOnly), "list: cloud placeholder attributes");
+var big = Path.Combine(work, "big");
+Directory.CreateDirectory(big);
+for (var i = 0; i < 10_000; i++) File.WriteAllBytes(Path.Combine(big, $"f{i}.dat"), Array.Empty<byte>());
+var clock = System.Diagnostics.Stopwatch.StartNew();
+var bigList = FolderLister.List(big, CancellationToken.None);
+var bigSorted = FileSorting.Sort(bigList.Entries, SortKey.Name, true);
+Check(bigList.Entries.Count == 10_000 && bigSorted[0].Name == "f0.dat" && bigSorted[10_000 - 1].Name == "f9999.dat" && clock.ElapsedMilliseconds < 5000, "list: 10,000 files, listed and sorted quickly");
+Directory.Delete(work, recursive: true); // only the throwaway folder made above
+
 Console.WriteLine(failures == 0 ? "All tests passed" : $"{failures} test(s) failed");
 return failures == 0 ? 0 : 1;

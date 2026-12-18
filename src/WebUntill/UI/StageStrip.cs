@@ -28,7 +28,7 @@ public sealed class StageStrip
         };
     }
 
-    public void Rebuild(IReadOnlyList<(int StageId, IReadOnlyList<WebWindow> Windows)> stages)
+    public void Rebuild(IReadOnlyList<(int StageId, IReadOnlyList<DesktopWindow> Windows)> stages)
     {
         _items.Children.Clear();
         foreach (var (id, windows) in Enumerable.Reverse(stages))
@@ -62,7 +62,7 @@ public sealed class StageStrip
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Bottom,
             };
-            foreach (var window in shown) icons.Children.Add(Icons.Create(window.Web, 24));
+            foreach (var window in shown) icons.Children.Add(window.CreateIcon(24));
             pile.Children.Add(icons);
 
             var button = Ui.Plain(pile, hover: Ui.Brush(30, 255, 255, 255));
