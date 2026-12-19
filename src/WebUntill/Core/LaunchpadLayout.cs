@@ -24,7 +24,7 @@ public static class LaunchpadLayout
     }
 
     // Lower case without accents, so "doc bao" finds "Đọc Báo".
-    private static string Fold(string text)
+    public static string Fold(string text)
     {
         var result = new StringBuilder();
         foreach (var c in text.Trim().ToLowerInvariant().Normalize(NormalizationForm.FormD))

@@ -21,7 +21,10 @@ public sealed class TopBar
     private static readonly Windows.UI.Color Red = Ui.Brush(255, 255, 69, 58).Color;
 
     private readonly IShell _shell;
+    private const double LogoSize = 18;
+
     private readonly TextBlock _appName = Label("Desktop", 13, FontWeights.SemiBold);
+    private Button? _logo;
     private readonly TextBlock _spaceText = Label("1/1", 12);
     private readonly Button _spaceChip;
     private readonly FontIcon _volumeIcon = new() { Glyph = "\uE767", FontSize = 14 };
@@ -152,6 +155,7 @@ public sealed class TopBar
         {
             WebWindow web => web.Web.Name,
             FinderWindow => "Finder",
+            SettingsWindow => "Cài đặt",
             _ => "Desktop",
         };
         _spaceChip.Visibility = _shell.SpaceCount > 1 ? Visibility.Visible : Visibility.Collapsed;
@@ -194,12 +198,12 @@ public sealed class TopBar
         return button;
     }
 
+    // The user's picture takes the place of the Apple logo; it opens the system menu.
     private Button CreateLogo()
     {
-        var gradient = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
-        gradient.GradientStops.Add(new GradientStop { Color = Ui.Brush(255, 120, 205, 255).Color, Offset = 0 });
-        gradient.GradientStops.Add(new GradientStop { Color = Ui.Brush(255, 18, 84, 150).Color, Offset = 1 });
-        var button = Bar(new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 15, Height = 15, Fill = gradient }, 7);
+        var button = Bar(Avatars.Create(_shell.Settings, LogoSize), 7);
+        ToolTipService.SetToolTip(button, _shell.Settings.DisplayName);
+        _logo = button;
         var flyout = new MenuFlyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
         flyout.Opening += (_, _) =>
         {
@@ -208,6 +212,14 @@ public sealed class TopBar
         };
         button.Flyout = flyout;
         return button;
+    }
+
+    /// <summary>Call when the user's picture or name changed.</summary>
+    public void RefreshAvatar()
+    {
+        if (_logo is null) return;
+        _logo.Content = Avatars.Create(_shell.Settings, LogoSize);
+        ToolTipService.SetToolTip(_logo, _shell.Settings.DisplayName);
     }
 
     /// <summary>Two switches, like the Control Center icon of macOS.</summary>

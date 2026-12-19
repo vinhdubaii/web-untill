@@ -68,6 +68,15 @@ public sealed class Settings
     public Bounds? FinderBounds { get; set; }
     /// <summary>Finder shows a list instead of icons.</summary>
     public bool FinderListView { get; set; }
+    /// <summary>Where the Settings window was last left.</summary>
+    public Bounds? SettingsBounds { get; set; }
+    /// <summary>The name shown in Settings. Empty means the Windows user name.</summary>
+    public string? UserName { get; set; }
+    /// <summary>File name of the avatar inside the avatar folder, or null for the initial letter.</summary>
+    public string? AvatarFile { get; set; }
+
+    [JsonIgnore]
+    public string DisplayName => Profile.Clean(UserName) is { Length: > 0 } name ? name : Profile.Clean(Environment.UserName);
 
     public bool IsPinned(WebApp app) => DockApps?.Contains(app.Id) == true;
 
@@ -97,6 +106,9 @@ public sealed class Settings
         Apps ??= new();
         WallpaperFolders ??= new();
         SpaceCount = Math.Clamp(SpaceCount, 1, SpaceModel.Max);
+        UserName = Profile.Clean(UserName) is { Length: > 0 } user ? user : null;
+        // The file name is joined onto a folder, so a hand-edited path must never get through.
+        if (AvatarFile is not null && !Profile.IsSafeFileName(AvatarFile)) AvatarFile = null;
         // Before the Launchpad every site was in the Dock, so an old list stays pinned.
         DockApps ??= Apps.Select(a => a.Id).ToList();
         var known = Apps.Select(a => a.Id).ToHashSet();

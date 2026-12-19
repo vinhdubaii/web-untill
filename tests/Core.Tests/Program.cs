@@ -371,5 +371,28 @@ var one = MissionLayout.Cards(1, 1000, 600, 1.6, 20, 500)[0];
 Check(Near(one.X + one.Width / 2, 500) && Near(one.Y + one.Height / 2, 300) && Near(one.Width, 500), "mission: a single card is centered and capped");
 Check(MissionLayout.Cards(4, 1000, 600, 1.6, 20, 2000).Select(c => c.Width).Distinct().Count() == 1, "mission: cards are the same size");
 
+// Profile
+Check(Profile.Clean("  Vinh   Du  ") == "Vinh Du" && Profile.Clean(null) == "" && Profile.Clean(new string('a', 99)).Length == Profile.MaxNameLength, "profile: name is cleaned and capped");
+Check(Profile.Initial("vinh") == "V" && Profile.Initial("  đức") == "Đ" && Profile.Initial("") == "?" && Profile.Initial("!!") == "?" && Profile.Initial("9lives") == "9", "profile: initial letter");
+Check(Profile.Hue("Vinh") == Profile.Hue("Vinh") && Profile.Hue("Vinh") is >= 0 and < Profile.Hues && Profile.Hue("") == 0, "profile: hue is stable and in range");
+Check(Profile.IsPicture("C:\\x\\a.PNG") && Profile.IsPicture("b.jpeg") && Profile.IsPicture("c.webp") && !Profile.IsPicture("d.txt") && !Profile.IsPicture("noext"), "profile: picture types");
+var me = new Settings { UserName = "  An  ", AvatarFile = "avatar-1.png" }.Normalize();
+Check(me.UserName == "An" && me.DisplayName == "An" && me.AvatarFile == "avatar-1.png", "profile: name and avatar kept");
+Check(new Settings { UserName = "   " }.Normalize().UserName is null && new Settings { UserName = "" }.Normalize().DisplayName.Length > 0, "profile: empty name falls back to the Windows user");
+Check(new Settings { AvatarFile = "..\\..\\evil.png" }.Normalize().AvatarFile is null && new Settings { AvatarFile = "a/b.png" }.Normalize().AvatarFile is null
+      && new Settings { AvatarFile = "" }.Normalize().AvatarFile is null, "profile: avatar path cannot escape its folder");
+var saved = System.Text.Json.JsonSerializer.Serialize(me);
+Check(!saved.Contains("DisplayName") && System.Text.Json.JsonSerializer.Deserialize<Settings>(saved)!.Normalize().UserName == "An", "profile: round trip, display name is not stored");
+
+// Settings pages and search
+Check(SettingsCatalog.All.Count == Enum.GetValues<SettingsPage>().Length && SettingsCatalog.All.Select(e => e.Page).Distinct().Count() == SettingsCatalog.All.Count, "settings: every page is listed once");
+Check(SettingsCatalog.Search("").Count == SettingsCatalog.All.Count && SettingsCatalog.Search("   ").Count == SettingsCatalog.All.Count, "settings: empty search lists all");
+Check(SettingsCatalog.Search("wallpaper").Select(e => e.Page).SequenceEqual(new[] { SettingsPage.Wallpaper }), "settings: English keyword");
+Check(SettingsCatalog.Search("anh dai dien").Select(e => e.Page).SequenceEqual(new[] { SettingsPage.Profile }), "settings: search ignores accents");
+Check(SettingsCatalog.Search("Hình NỀN").Any(e => e.Page == SettingsPage.Wallpaper) && SettingsCatalog.Search("stage").Any(e => e.Page == SettingsPage.Desktop), "settings: case and Vietnamese");
+Check(SettingsCatalog.Search("tu dong khoi dong").Any(e => e.Page == SettingsPage.General) && SettingsCatalog.Search("khoi dong zzz").Count == 0, "settings: every word has to match");
+Check(SettingsCatalog.Search("xyzxyz").Count == 0, "settings: no match");
+Check(SettingsCatalog.Shortcuts.Count >= 10 && SettingsCatalog.Shortcuts.All(s => s.Keys.Length > 0 && s.What.Length > 0) && SettingsCatalog.Shortcuts.Select(s => s.Keys).Distinct().Count() == SettingsCatalog.Shortcuts.Count, "settings: shortcut list is complete and unique");
+
 Console.WriteLine(failures == 0 ? "All tests passed" : $"{failures} test(s) failed");
 return failures == 0 ? 0 : 1;

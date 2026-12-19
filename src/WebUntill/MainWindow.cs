@@ -55,6 +55,7 @@ public sealed partial class MainWindow : Window, IShell
     public UIElement Surface => _desktop;
     public IntPtr Handle => WinRT.Interop.WindowNative.GetWindowHandle(this);
     public IReadOnlyList<WebApp> Apps => _settings.Apps;
+    public Settings Settings => _settings;
 
     public bool FinderListView
     {
@@ -171,6 +172,7 @@ public sealed partial class MainWindow : Window, IShell
                 new(ctrlAlt, 'S', ToggleStageManager),
                 new(ctrlAlt, 'L', ToggleLaunchpad),
                 new(ctrlAlt, 'F', OpenFinder),
+                new(ctrlAlt, 0xBC, ShowSettings),                // ,
                 new(ctrlAlt, 'M', () => WithFocused(Minimize)),
                 new(ctrlAlt, 'W', () => WithFocused(Close)),
                 new(ctrlAlt, 'Q', () => DispatcherQueue.TryEnqueue(() => this.Close())),
@@ -1092,18 +1094,51 @@ public sealed partial class MainWindow : Window, IShell
         _launchpad.Refresh();
     }
 
+    // ---- Settings window ----
+
+    private Bounds InitialSettingsBounds()
+    {
+        if (_settings.SettingsBounds is { } saved && !_windows.Values.OfType<SettingsWindow>().Any()) return saved;
+        var areaWidth = Math.Max(_desktop.ActualWidth, 800);
+        var areaHeight = Math.Max(_desktop.ActualHeight, 600);
+        var (width, height) = (Math.Min(areaWidth * 0.6, 880), Math.Min(areaHeight * 0.78, 640));
+        return new Bounds((areaWidth - width) / 2, (areaHeight - height) / 2.4, width, height);
+    }
+
+    // There is one Settings window: asking again brings it to the front.
     public async void ShowSettings()
     {
-        var result = SettingsResult.Cancel;
-        var before = VisibleBounds(); // the dialog changes the settings that decide where windows may go
-        var wasAutoHide = _settings.DockAutoHide;
-        await DialogAsync(async () =>
-            result = await Dialogs.SettingsAsync(_root.XamlRoot, AppWindow.Id, _settings, _wallpaper.Next));
+        if (_closed || !_loaded) return;
+        CloseLaunchpad();
+        CloseMission();
+        var existing = FindWindow<SettingsWindow>(_ => true);
+        if (existing != null)
+        {
+            await RevealAsync(existing);
+            return;
+        }
+        var window = new SettingsWindow(this, _nextWindow++) { Bounds = InitialSettingsBounds() };
+        await ChangeAsync(() =>
+        {
+            _windows[window.Number] = window;
+            _desktop.Children.Add(window);
+            _spaces.AddWindow(window.Number);
+        });
+    }
 
-        if (result == SettingsResult.Quit) this.Close();
-        if (result is not (SettingsResult.Save or SettingsResult.CheckUpdate)) return;
+    // Settings apply the moment they change, so this is what the old Save button used to do.
+    public async void ApplySettings(Action change)
+    {
+        if (_closed) return;
+        var before = VisibleBounds(); // the Dock settings decide where windows may go
+        var wasAutoHide = _settings.DockAutoHide;
+        var wasFullScreen = _settings.FullScreen;
+        var wasStage = _settings.StageManager;
+        var wasWallpaper = (string.Join('|', _settings.WallpaperFolders), _settings.WallpaperMinutes);
+
+        change();
         Save();
-        ApplyScreenMode();
+        if (wasFullScreen != _settings.FullScreen) ApplyScreenMode();
         _dock.Magnify = _settings.Effects;
         _dock.Animated = _settings.Effects;
         _launchpad.Animated = _settings.Effects;
@@ -1112,9 +1147,23 @@ public sealed partial class MainWindow : Window, IShell
         Reflow(before);
         ApplyDock();
         _hideDock.Start();
-        await ChangeAsync(() => _spaces.StageManager = _settings.StageManager);
-        await _wallpaper.ReloadAsync();
-        if (result == SettingsResult.CheckUpdate) await CheckUpdateAsync(manual: true);
+        try
+        {
+            if (wasStage != _settings.StageManager)
+                await ChangeAsync(() => _spaces.StageManager = _settings.StageManager);
+            if (wasWallpaper != (string.Join('|', _settings.WallpaperFolders), _settings.WallpaperMinutes))
+                await _wallpaper.ReloadAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.Error("apply settings", ex);
+        }
+    }
+
+    public void ProfileChanged()
+    {
+        Save();
+        _bar.RefreshAvatar();
     }
 
     // ---- updates (GitHub Releases + Inno Setup) ----

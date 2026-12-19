@@ -31,7 +31,9 @@ Dữ liệu ở `%LOCALAPPDATA%\web-untill` vẫn dùng tiếp.
 | Đổi nhóm (Stage Manager) | Bấm thumbnail bên trái |
 | Gộp nhóm | Chuột phải vào thumbnail |
 | Tách cửa sổ khỏi nhóm | Chuột phải vào thanh tiêu đề |
-| Cài đặt, thoát | Chuột phải vào desktop hoặc biểu tượng Launchpad → **Cài đặt…** |
+| Cài đặt | Bấm ảnh đại diện ở góc trên bên trái → **Cài đặt…**, chuột phải vào desktop hoặc biểu tượng Launchpad, hoặc `Ctrl+Alt+,` |
+| Đổi ảnh đại diện, tên | Cài đặt → **Hồ sơ** (ô trên cùng của thanh bên) → **Chọn ảnh…**, chọn ảnh từ bất kỳ thư mục nào |
+| Thoát | Bấm ảnh đại diện → **Thoát**, hoặc `Ctrl+Alt+Q` |
 | Bật / tắt Stage Manager | Chuột phải vào biểu tượng Launchpad, trong Cài đặt, hoặc `Ctrl+Alt+S` |
 | Mở Finder | Bấm biểu tượng Finder (đầu Dock), hoặc `Ctrl+Alt+F` |
 | Mission Control | `Ctrl+Alt+↑`, menu **View → Mission Control**, hoặc bấm chip `1/3` trên thanh trên cùng |
@@ -39,17 +41,22 @@ Dữ liệu ở `%LOCALAPPDATA%\web-untill` vẫn dùng tiếp.
 | Chuyển cửa sổ sang Desktop khác | Kéo thẻ cửa sổ thả lên Desktop trong Mission Control, hoặc chuột phải thanh tiêu đề → **Chuyển sang Desktop** |
 
 Phím tắt: `F11` toàn màn hình · `Ctrl+Alt+D` Dock luôn hiện / tự ẩn · `Ctrl+Alt+S` Stage Manager ·
-`Ctrl+Alt+L` Launchpad · `Ctrl+Alt+F` Finder · `Ctrl+Alt+M` thu nhỏ · `Ctrl+Alt+W` đóng · `Ctrl+Alt+Q` thoát ·
+`Ctrl+Alt+L` Launchpad · `Ctrl+Alt+F` Finder · `Ctrl+Alt+,` Cài đặt · `Ctrl+Alt+M` thu nhỏ · `Ctrl+Alt+W` đóng · `Ctrl+Alt+Q` thoát ·
 `Ctrl+Alt+↑` Mission Control · `Ctrl+Alt+←/→` và `Ctrl+Alt+1…9` chuyển Desktop.
 
 **Thanh trên cùng** (luôn hiện, không ẩn theo trang toàn màn hình), giống thanh menu của macOS:
 
-- Bên trái: menu hệ thống (Giới thiệu, Cài đặt, Kiểm tra cập nhật, Đổi hình nền, Thoát), tên cửa sổ đang chọn và các menu
+- Bên trái: **ảnh đại diện** của bạn thay cho logo, bấm vào mở menu hệ thống (Giới thiệu, Cài đặt, Kiểm tra cập nhật, Đổi hình nền, Thoát), tên cửa sổ đang chọn và các menu
   **File / Edit / View**. Menu chỉ có những việc của một trình duyệt web: thêm web, cửa sổ mới, sao chép địa chỉ trang,
   mở bằng trình duyệt mặc định, hoàn tác / cắt / sao chép / dán / chọn tất cả (gửi phím vào trang), quay lại / tiến tới /
   tải lại, cùng các công tắc Stage Manager, Dock tự ẩn, toàn màn hình.
 - Bên phải: số Desktop (khi có từ 2 Desktop), **âm lượng** (chỉnh được, tắt tiếng), **Wi-Fi** (bật / tắt, danh sách mạng xung quanh, bấm để kết nối và nhập mật khẩu ngay trong menu,
   ngắt kết nối, mở cài đặt mạng), **pin** (chỉ hiển thị, tự ẩn trên PC không có pin), trung tâm điều khiển và đồng hồ có lịch.
+
+**Cài đặt** là một cửa sổ riêng như System Settings của macOS: thanh bên có ô tìm kiếm (gõ không dấu cũng được), hồ sơ của bạn
+và các trang Chung, Desktop & Stage Manager, Dock, Hình nền, Hiệu ứng, Phím tắt, Giới thiệu. Không có nút Lưu: đổi gì là áp dụng ngay.
+Khi đang mở, Cài đặt nằm trên Dock với icon `src/WebUntill/Assets/settings.png`. Ảnh đại diện được chép vào `%LOCALAPPDATA%\web-untill\avatar`,
+nên xóa hay dời ảnh gốc cũng không mất.
 
 **Desktop (Spaces):** mỗi Desktop có cửa sổ và nhóm Stage Manager riêng; chuyển Desktop có hiệu ứng trượt ngang.
 Mission Control hiện các Desktop thành hàng hình nhỏ ở trên (bấm **+** để thêm, rê chuột vào để thấy nút xóa), cửa sổ của

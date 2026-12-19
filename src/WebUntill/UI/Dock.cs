@@ -167,6 +167,14 @@ public sealed class Dock
             wanted.Add(item);
         }
 
+        // Settings has no pin: like an app that is not pinned, it is in the Dock while it is open.
+        if (running.Contains("settings"))
+        {
+            var settings = Get("settings", () => Entry("settings", _shell.ShowSettings, SettingsMenu()));
+            Update(settings, "Cài đặt", "settings", () => AssetIcon("settings.png", "\uE713"), true);
+            wanted.Add(settings);
+        }
+
         // A window on its way out of the Dock keeps its old place until it has landed.
         var slots = minimized.ToList();
         foreach (var window in _windows.Where(w => _reserved.Contains(w) && !slots.Contains(w)))
@@ -584,6 +592,13 @@ public sealed class Dock
         return menu;
     }
 
+    private MenuFlyout SettingsMenu()
+    {
+        var menu = new MenuFlyout();
+        menu.Items.Add(Ui.Item("Mở Cài đặt", _shell.ShowSettings, keys: "Ctrl+Alt+,"));
+        return menu;
+    }
+
     private MenuFlyout WindowMenu(DesktopWindow window)
     {
         var menu = new MenuFlyout();
@@ -592,7 +607,7 @@ public sealed class Dock
         return menu;
     }
 
-    // A picture in Assets next to the exe (lp.png, finder.png); a plain glyph until that file is there.
+    // A picture in Assets next to the exe (lp.png, finder.png, settings.png); a plain glyph until that file is there.
     private static FrameworkElement AssetIcon(string file, string glyph)
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Assets", file);

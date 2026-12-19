@@ -14,6 +14,8 @@ public interface IShell
     bool Wobbly { get; }
     IReadOnlyList<WebApp> Apps { get; }
     bool FinderListView { get; set; }
+    /// <summary>The settings the Settings window shows. Change them through <see cref="ApplySettings"/>.</summary>
+    Settings Settings { get; }
     Bounds DisplayedBounds(DesktopWindow window);
     void Focus(DesktopWindow window);
     void Close(DesktopWindow window);
@@ -46,7 +48,12 @@ public interface IShell
     void MergeStage(int stageId);
     void CloseStage(int stageId);
     void ToggleStageManager();
+    /// <summary>Opens the Settings window, or brings it to the front.</summary>
     void ShowSettings();
+    /// <summary>Runs <paramref name="change"/> on the settings, saves them and lets the Dock, windows and wallpaper follow.</summary>
+    void ApplySettings(Action change);
+    /// <summary>The user's name or picture changed (already stored in the settings): save and redraw the top bar.</summary>
+    void ProfileChanged();
     void HoldDock(bool hold);
 
     // Top bar
