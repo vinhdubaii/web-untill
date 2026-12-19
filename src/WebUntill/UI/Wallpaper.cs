@@ -15,6 +15,9 @@ public sealed class Wallpaper
     private readonly DispatcherTimer _timer = new();
     private List<string> _files = new();
 
+    /// <summary>The picture changed (null: there is none). The Dock's glass shows a blurred copy of it.</summary>
+    public event Action<string?>? Changed;
+
     public Image Image { get; } = new() { Stretch = Stretch.UniformToFill };
 
     public Wallpaper(Settings settings)
@@ -61,6 +64,7 @@ public sealed class Wallpaper
         _settings.CurrentWallpaper = path;
         // Decode near screen size: full-resolution photos waste a lot of memory.
         Image.Source = path is null ? null : new BitmapImage { DecodePixelWidth = 2560, UriSource = new Uri(path) };
+        Changed?.Invoke(path);
     }
 
     // The user's folders first, then Pictures\web-untill, then the pictures that ship with Windows.

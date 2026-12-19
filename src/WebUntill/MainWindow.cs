@@ -126,6 +126,7 @@ public sealed partial class MainWindow : Window, IShell
             ShowDock();
         };
 
+        _wallpaper.Changed += _dock.SetWallpaper;
         _dock.Root.PointerEntered += (_, _) => ShowDock();
         _dock.Root.PointerMoved += (_, _) => _hideDock.Stop();
         _dock.PointerLeft += () => _hideDock.Start();

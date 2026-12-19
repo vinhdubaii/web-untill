@@ -114,7 +114,18 @@ public sealed class TopBar
         {
             Height = Height,
             VerticalAlignment = VerticalAlignment.Top,
-            Background = Ui.Brush(125, 14, 18, 30), // a brush, so that clicks stop here and do not reach the desktop
+            // No panel at all, like macOS: the wallpaper shows through. Only a faint shade at the very top keeps
+            // the white text readable on a bright picture. A brush (even a clear one) makes clicks stop here.
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(0, 1),
+                GradientStops =
+                {
+                    new GradientStop { Color = Ui.Brush(50, 0, 0, 0).Color, Offset = 0 },
+                    new GradientStop { Color = Ui.Brush(0, 0, 0, 0).Color, Offset = 1 },
+                },
+            },
         };
         Root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Root.ColumnDefinitions.Add(new ColumnDefinition());
@@ -122,14 +133,6 @@ public sealed class TopBar
         Root.Children.Add(left);
         Root.Children.Add(right);
         Grid.SetColumn(right, 2);
-        var edge = new Border
-        {
-            BorderBrush = Ui.Brush(30, 255, 255, 255),
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            IsHitTestVisible = false,
-        };
-        Root.Children.Add(edge);
-        Grid.SetColumnSpan(edge, 3);
 
         _timer.Tick += (_, _) =>
         {

@@ -49,13 +49,18 @@ public sealed class Dock
         Orientation = Orientation.Horizontal,
         Padding = new Thickness(12 - Gap, 9, 12 - Gap, 4),
     };
+    // Light frosted glass: a small, blurry copy of the wallpaper placed exactly where the Dock stands, under a white tint.
+    // (A live backdrop blur does not work here: it cannot sample the WebView2 windows correctly.)
     private readonly Border _background = new()
     {
-        Background = Ui.Brush(215, 40, 40, 44),
-        BorderBrush = Ui.Brush(60, 255, 255, 255),
+        BorderBrush = Ui.Brush(110, 255, 255, 255),
         BorderThickness = new Thickness(1),
-        CornerRadius = new CornerRadius(20),
+        CornerRadius = new CornerRadius(24),
+        Child = new Border { Background = Ui.Brush(95, 255, 255, 255), CornerRadius = new CornerRadius(23) },
     };
+    private readonly ImageBrush _glass = new() { Stretch = Stretch.Fill };
+    private readonly CompositeTransform _glassMap = new();
+    private double _glassAspect; // width over height of the blurred picture; 0 until it has loaded
     private readonly CompositeTransform _widen = new();
     private readonly CompositeTransform _slide = new(); // sliding in and out of the screen edge
     private readonly Grid _layers = new();
@@ -93,6 +98,14 @@ public sealed class Dock
             PointerLeft?.Invoke();
         };
         _background.RenderTransform = _widen;
+        _glass.RelativeTransform = _glassMap;
+        _background.Background = _glass;
+        _layers.SizeChanged += (_, _) => AlignGlass();
+        Root.Loaded += (_, _) =>
+        {
+            if (Root.Parent is FrameworkElement host) host.SizeChanged += (_, _) => AlignGlass();
+            AlignGlass();
+        };
         _layers.Children.Add(_background);
         _layers.Children.Add(_items);
         Root = new Viewbox
@@ -108,6 +121,53 @@ public sealed class Dock
         Root.PointerEntered += (_, _) => _watch.Start();
         Root.PointerMoved += OnPointerMoved;
         Root.PointerCanceled += (_, _) => Relax();
+    }
+
+    /// <summary>The wallpaper the Dock's glass shows through. Call it every time the wallpaper changes.</summary>
+    public void SetWallpaper(string? path)
+    {
+        _glassAspect = 0;
+        if (path is null || !File.Exists(path))
+        {
+            _glass.ImageSource = null;
+            return;
+        }
+        // Decoded very small: scaling it back up is what blurs it.
+        var image = new BitmapImage { DecodePixelWidth = 96 };
+        image.ImageOpened += (_, _) =>
+        {
+            if (!ReferenceEquals(_glass.ImageSource, image) || image.PixelHeight <= 0) return;
+            _glassAspect = (double)image.PixelWidth / image.PixelHeight;
+            AlignGlass();
+        };
+        image.UriSource = new Uri(path);
+        _glass.ImageSource = image;
+    }
+
+    // The wallpaper covers the whole desktop (UniformToFill, centred). Map the blurry copy onto the Dock's background
+    // so that each spot of glass shows the part of the wallpaper that lies behind it.
+    private void AlignGlass()
+    {
+        if (_glassAspect <= 0 || Root.Parent is not FrameworkElement host) return;
+        var (width, height) = (_layers.ActualWidth, _layers.ActualHeight);
+        if (host.ActualWidth <= 0 || host.ActualHeight <= 0 || width <= 0 || height <= 0 || Root.ActualWidth <= 0) return;
+        Point origin;
+        try { origin = _layers.TransformToVisual(host).TransformPoint(new Point(0, 0)); }
+        catch (ArgumentException) { return; } // not in the tree yet
+        var viewbox = Root.ActualWidth / width;
+        var left = origin.X;
+        var top = origin.Y - _slide.TranslateY; // where it stands at rest, not halfway out of the screen
+
+        var coverWidth = Math.Max(host.ActualWidth, host.ActualHeight * _glassAspect);
+        var coverHeight = coverWidth / _glassAspect;
+        var offsetX = (host.ActualWidth - coverWidth) / 2;
+        var offsetY = (host.ActualHeight - coverHeight) / 2;
+        var (boxWidth, boxHeight) = (width * viewbox, height * viewbox);
+
+        _glassMap.ScaleX = coverWidth / boxWidth;
+        _glassMap.ScaleY = coverHeight / boxHeight;
+        _glassMap.TranslateX = (offsetX - left) / boxWidth;
+        _glassMap.TranslateY = (offsetY - top) / boxHeight;
     }
 
     public void SetHidden(bool hidden)
@@ -181,22 +241,24 @@ public sealed class Dock
             slots.Insert(Math.Min(_windows.IndexOf(window), slots.Count), window);
         _windows = slots;
 
-        if (slots.Count > 0)
+        // Like macOS: a divider, then minimized windows, then the Trash at the very end.
+        wanted.Add(Get("sep:windows", () => Separator("sep:windows")));
+        foreach (var window in slots)
         {
-            wanted.Add(Get("sep:windows", () => Separator("sep:windows")));
-            foreach (var window in slots)
-            {
-                var key = "win:" + window.Number;
-                var item = Get(key, () => Entry(key, () => _shell.Restore(window), WindowMenu(window)));
-                var stamp = $"{window.Thumbnail?.GetHashCode()}|{window.IconStamp}";
-                Update(item, window.Title, stamp, () => Preview(window), false);
-                var reserved = _reserved.Contains(window);
-                item.Hidden = reserved;
-                item.Element.IsHitTestVisible = !reserved;
-                ApplyPresence(item);
-                wanted.Add(item);
-            }
+            var key = "win:" + window.Number;
+            var item = Get(key, () => Entry(key, () => _shell.Restore(window), WindowMenu(window)));
+            var stamp = $"{window.Thumbnail?.GetHashCode()}|{window.IconStamp}";
+            Update(item, window.Title, stamp, () => Preview(window), false);
+            var reserved = _reserved.Contains(window);
+            item.Hidden = reserved;
+            item.Element.IsHitTestVisible = !reserved;
+            ApplyPresence(item);
+            wanted.Add(item);
         }
+
+        var trash = Get("trash", () => Entry("trash", RecycleBin.Open, TrashMenu()));
+        Update(trash, "Thùng rác", "trash", () => AssetIcon("trash.png", "\uE74D"), false);
+        wanted.Add(trash);
 
         foreach (var key in _known.Keys.Except(wanted.Select(i => i.Key)).ToList()) _known.Remove(key);
         if (wanted.SequenceEqual(_shown)) return;
@@ -480,6 +542,7 @@ public sealed class Dock
         if (moving) return;
         _animating = false;
         CompositionTarget.Rendering -= OnFrame;
+        AlignGlass();
     }
 
     // ---- items ----
@@ -505,7 +568,7 @@ public sealed class Dock
         {
             Width = 4,
             Height = 4,
-            Fill = Ui.Brush(230, 255, 255, 255),
+            Fill = Ui.Brush(205, 25, 25, 30), // dark: the glass is light now
             HorizontalAlignment = HorizontalAlignment.Center,
         };
         var content = new StackPanel { Spacing = 3 };
@@ -533,7 +596,7 @@ public sealed class Dock
         {
             Width = 1,
             Height = 40,
-            Fill = Ui.Brush(70, 255, 255, 255),
+            Fill = Ui.Brush(70, 20, 20, 26),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(Gap, 0, Gap, 0),
         };
@@ -592,6 +655,13 @@ public sealed class Dock
         return menu;
     }
 
+    private static MenuFlyout TrashMenu()
+    {
+        var menu = new MenuFlyout();
+        menu.Items.Add(Ui.Item("Mở Thùng rác", RecycleBin.Open));
+        return menu;
+    }
+
     private MenuFlyout SettingsMenu()
     {
         var menu = new MenuFlyout();
@@ -631,8 +701,8 @@ public sealed class Dock
         Width = IconSize,
         Height = IconSize,
         CornerRadius = new CornerRadius(11),
-        Background = Ui.Brush(40, 255, 255, 255),
-        Child = new FontIcon { Glyph = glyph, FontSize = 20 },
+        Background = Ui.Brush(165, 52, 52, 60),
+        Child = new FontIcon { Glyph = glyph, FontSize = 20, Foreground = Ui.Brush(255, 255, 255, 255) },
     };
 
     private static FrameworkElement Preview(DesktopWindow window)

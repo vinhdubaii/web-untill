@@ -171,17 +171,7 @@ public sealed class FinderWindow : HtmlWindow
         return result;
     }
 
-    private static void OpenRecycleBin()
-    {
-        try
-        {
-            Process.Start(new ProcessStartInfo("explorer.exe", "shell:RecycleBinFolder") { UseShellExecute = true });
-        }
-        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
-        {
-            Log.Error("recycle bin", ex);
-        }
-    }
+    private static void OpenRecycleBin() => RecycleBin.Open();
 
     // ---- reading what the page sends ----
 
