@@ -156,6 +156,7 @@ public sealed class TopBar
             WebWindow web => web.Web.Name,
             FinderWindow => "Finder",
             SettingsWindow => "Cài đặt",
+            ViewerWindow viewer => viewer.Title,
             _ => "Desktop",
         };
         _spaceChip.Visibility = _shell.SpaceCount > 1 ? Visibility.Visible : Visibility.Collapsed;

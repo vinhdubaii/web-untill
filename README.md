@@ -58,6 +58,10 @@ và các trang Chung, Desktop & Stage Manager, Dock, Hình nền, Hiệu ứng, 
 Khi đang mở, Cài đặt nằm trên Dock với icon `src/WebUntill/Assets/settings.png`. Ảnh đại diện được chép vào `%LOCALAPPDATA%\web-untill\avatar`,
 nên xóa hay dời ảnh gốc cũng không mất.
 
+Cài đặt và Finder được vẽ bằng **HTML** trong WebView2 (thư mục `src/WebUntill/Web`, copy cạnh file exe); C# lo phần việc thật
+(đọc/ghi cài đặt, duyệt thư mục, sao chép, xóa vào Thùng rác). Trang HTML chỉ nói chuyện với C# qua `UI/PageBridge.cs`, chỉ nhận
+tin từ chính trang của app, và không bao giờ gửi đường dẫn file: nó chỉ nói "mục số 3 và 5 của danh sách này".
+
 **Desktop (Spaces):** mỗi Desktop có cửa sổ và nhóm Stage Manager riêng; chuyển Desktop có hiệu ứng trượt ngang.
 Mission Control hiện các Desktop thành hàng hình nhỏ ở trên (bấm **+** để thêm, rê chuột vào để thấy nút xóa), cửa sổ của
 Desktop đang mở trải bên dưới. Xóa một Desktop thì cửa sổ của nó chuyển sang Desktop bên cạnh. Số Desktop được nhớ lần sau;
@@ -80,9 +84,12 @@ Tắt từng cái trong Cài đặt.
 
 **Finder:** cửa sổ duyệt file kiểu macOS, nằm đầu Dock (icon là file `src/WebUntill/Assets/finder.png`; chưa có file thì dùng hình thư mục).
 Thanh bên có *Gần đây*, *Ứng dụng* (các web trong Launchpad), Desktop, Tài liệu, Tải về, OneDrive, Google Drive, các ổ đĩa và Thùng rác.
-Xem dạng biểu tượng hoặc danh sách (`Ctrl+1` / `Ctrl+2`), bấm tiêu đề cột để sắp xếp, gõ vào ô *Tìm kiếm* để lọc trong thư mục đang mở.
+Xem dạng biểu tượng hoặc danh sách (`Ctrl+1` / `Ctrl+2`), bấm tiêu đề cột để sắp xếp, gõ vào ô *Tìm kiếm* để lọc trong thư mục đang mở,
+kéo chuột ra vùng trống để chọn nhiều mục, gõ vài chữ đầu của tên để nhảy tới mục đó.
 Ảnh, video, PDF, Office… có ảnh xem trước do Windows tạo; file đám mây chưa tải về (OneDrive, Google Drive) hiện mờ kèm biểu tượng
-đám mây và không bị tải về chỉ vì được liệt kê. Bấm đúp một file `.gdoc`, `.gsheet`, `.gslides` thì mở tài liệu trong một cửa sổ web.
+đám mây và không bị tải về chỉ vì được liệt kê. Bấm đúp một file `.gdoc`, `.gsheet`, `.gslides` thì mở tài liệu Google trong một cửa sổ web.
+Ảnh, video, âm thanh, PDF và văn bản/code (`.txt`, `.md`, `.json`, `.cs`, `.html`…) mở ngay trong một cửa sổ xem của web-untill, không mở ứng dụng ngoài
+(file `.html` chỉ hiện mã nguồn, không chạy). Loại web-untill không xem được (chương trình, Word/Excel/PowerPoint, file nén) thì Windows mở bằng ứng dụng mặc định.
 
 | Việc trong Finder | Cách làm |
 |---|---|

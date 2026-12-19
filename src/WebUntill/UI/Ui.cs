@@ -42,6 +42,8 @@ public interface IShell
     void OpenFinder();
     void OpenFinderNew();
     void OpenDocument(GoogleDoc doc);
+    /// <summary>Shows a picture, video, sound, PDF or text in a window of its own. False when web-untill cannot show this file.</summary>
+    Task<bool> ViewFileAsync(string path);
     void ToggleLaunchpad();
     bool StageManagerOn { get; }
     void ActivateStage(int stageId);

@@ -33,6 +33,11 @@
     <Content Include="Assets\**\*.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The HTML pages of Settings and Finder, served to WebView2 from Web/ next to the exe (UI/HtmlWindow.cs). -->
+    <None Remove="Web\**" />
+    <Content Include="Web\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- Compiled when the app runs, see Platform/ShaderCompiler.cs. -->
     <EmbeddedResource Include="UI/Genie.hlsl" LogicalName="Genie.hlsl" />
   </ItemGroup>

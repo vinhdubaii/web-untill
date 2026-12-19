@@ -619,7 +619,7 @@ public sealed partial class MainWindow : Window, IShell
             _desktop.Children.Add(window);
             _spaces.AddWindow(window.Number);
         });
-        window.Start();
+        await window.StartAsync();
     }
 
     public async void OpenFinder()
@@ -650,6 +650,40 @@ public sealed partial class MainWindow : Window, IShell
             return;
         }
         await CreateWindowAsync(new WebApp { Name = doc.Title, Url = doc.Url, Transient = true }, null);
+    }
+
+    // ---- Viewer windows ----
+
+    private Bounds InitialViewerBounds()
+    {
+        var areaWidth = Math.Max(_desktop.ActualWidth, 800);
+        var areaHeight = Math.Max(_desktop.ActualHeight, 600);
+        var (width, height) = (Math.Min(areaWidth * 0.7, 980), Math.Min(areaHeight * 0.8, 700));
+        var cascade = (_windows.Values.OfType<ViewerWindow>().Count() % 6) * 28;
+        return new Bounds((areaWidth - width) / 2 + cascade, (areaHeight - height) / 3 + cascade, width, height);
+    }
+
+    // A file the viewer can show opens in a window of its own; asking again for the same file brings it forward.
+    public async Task<bool> ViewFileAsync(string path)
+    {
+        if (_closed || !_loaded || !File.Exists(path)) return false;
+        var kind = ViewerWindow.Classify(path);
+        if (kind == ViewKind.None) return false;
+        var existing = FindWindow<ViewerWindow>(w => string.Equals(w.FilePath, path, StringComparison.OrdinalIgnoreCase));
+        if (existing != null)
+        {
+            await RevealAsync(existing);
+            return true;
+        }
+        var window = new ViewerWindow(this, _nextWindow++, path, kind) { Bounds = InitialViewerBounds() };
+        await ChangeAsync(() =>
+        {
+            _windows[window.Number] = window;
+            _desktop.Children.Add(window);
+            _spaces.AddWindow(window.Number);
+        });
+        await window.StartAsync();
+        return true;
     }
 
     public async void OpenNew(WebApp app)
@@ -1124,6 +1158,7 @@ public sealed partial class MainWindow : Window, IShell
             _desktop.Children.Add(window);
             _spaces.AddWindow(window.Number);
         });
+        await window.StartAsync();
     }
 
     // Settings apply the moment they change, so this is what the old Save button used to do.

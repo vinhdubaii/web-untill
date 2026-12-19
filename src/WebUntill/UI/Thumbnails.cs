@@ -1,4 +1,3 @@
-using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Storage;
 using Windows.Storage.FileProperties;
 
@@ -7,48 +6,52 @@ namespace WebUntill;
 /// <summary>Asks Windows for the picture of a file, a few at a time, and remembers the latest ones.</summary>
 public static class Thumbnails
 {
-    private const int Remembered = 400;
+    public sealed record Picture(byte[] Bytes, string MimeType);
+
+    private const int Remembered = 300;
     private static readonly SemaphoreSlim Gate = new(3);
-    private static readonly Dictionary<string, BitmapImage> Cache = new();
+    private static readonly Dictionary<string, Picture?> Cache = new();
     private static readonly Queue<string> Order = new();
 
-    /// <summary>Null when the file has no picture of its own or the request was cancelled. Call on the UI thread.</summary>
-    public static async Task<BitmapImage?> LoadAsync(FinderEntry entry, uint size, CancellationToken cancel)
+    /// <summary>Null when the file has no picture of its own (the page then draws a plain icon).</summary>
+    public static async Task<Picture?> LoadAsync(FinderEntry entry, uint size)
     {
         var key = $"{entry.FullPath}|{entry.Modified.Ticks}|{size}";
-        if (Cache.TryGetValue(key, out var cached)) return cached;
+        lock (Cache)
+            if (Cache.TryGetValue(key, out var cached)) return cached;
+
+        Picture? picture = null;
+        await Gate.WaitAsync();
         try
         {
-            await Gate.WaitAsync(cancel);
-            try
+            var file = await StorageFile.GetFileFromPathAsync(entry.FullPath);
+            using var thumbnail = await file.GetThumbnailAsync(ThumbnailMode.SingleItem, size, ThumbnailOptions.UseCurrentScale);
+            // Windows hands back a plain file-type icon when there is no real picture: ours looks better,
+            // except for programs and shortcuts, where the icon is the information.
+            if (thumbnail is { Size: > 0 }
+                && (thumbnail.Type == ThumbnailType.Image || entry.Extension is ".exe" or ".lnk"))
             {
-                if (Cache.TryGetValue(key, out cached)) return cached;
-                var file = await StorageFile.GetFileFromPathAsync(entry.FullPath).AsTask(cancel);
-                using var thumbnail = await file.GetThumbnailAsync(ThumbnailMode.SingleItem, size,
-                    ThumbnailOptions.UseCurrentScale).AsTask(cancel);
-                if (thumbnail is null || thumbnail.Size == 0) return null;
-                // Windows hands back a plain file-type icon when there is no real picture: ours looks better,
-                // except for programs and shortcuts, where the icon is the information.
-                if (thumbnail.Type != ThumbnailType.Image && entry.Extension is not (".exe" or ".lnk")) return null;
-                var image = new BitmapImage();
-                await image.SetSourceAsync(thumbnail);
-                Cache[key] = image;
-                Order.Enqueue(key);
-                while (Order.Count > Remembered) Cache.Remove(Order.Dequeue());
-                return image;
+                using var source = thumbnail.AsStreamForRead();
+                using var copy = new MemoryStream();
+                await source.CopyToAsync(copy);
+                picture = new Picture(copy.ToArray(), string.IsNullOrEmpty(thumbnail.ContentType) ? "image/png" : thumbnail.ContentType);
             }
-            finally
-            {
-                Gate.Release();
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            return null;
         }
         catch (Exception)
         {
-            return null; // unreadable, moved away meanwhile, or a format Windows cannot draw: keep the plain icon
+            // Unreadable, moved away meanwhile, or a format Windows cannot draw: the plain icon stays.
         }
+        finally
+        {
+            Gate.Release();
+        }
+
+        lock (Cache)
+        {
+            Cache[key] = picture;
+            Order.Enqueue(key);
+            while (Order.Count > Remembered) Cache.Remove(Order.Dequeue());
+        }
+        return picture;
     }
 }

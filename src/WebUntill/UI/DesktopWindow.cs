@@ -209,6 +209,48 @@ public abstract partial class DesktopWindow : Grid
         handle.PointerCaptureLost += (_, _) => End();
     }
 
+    private bool _pointerDragging;
+
+    /// <summary>
+    /// Moves the window with the mouse until the button is let go. For a page inside a WebView2: XAML gets no
+    /// pointer events there, so the page asks for the move and the mouse is read from Windows frame by frame.
+    /// </summary>
+    protected void BeginPointerDrag()
+    {
+        if (_pointerDragging || IsZoomed || IsContentFullScreen || XamlRoot is null) return;
+        var scale = XamlRoot.RasterizationScale;
+        if (MouseCursor.PositionIn(Shell.Handle, scale) is not { } start) return;
+        var origin = Shell.DisplayedBounds(this);
+        var last = start;
+        var moved = false;
+        _pointerDragging = true;
+        if (Shell.Wobbly)
+        {
+            Animator.Cancel(this);
+            _jelly.Grab(start.X - origin.X);
+        }
+
+        void Step(object? sender, object e)
+        {
+            var now = MouseCursor.PositionIn(Shell.Handle, scale);
+            if (!MouseCursor.IsPrimaryDown() || now is null)
+            {
+                CompositionTarget.Rendering -= Step;
+                _pointerDragging = false;
+                _jelly.Release();
+                if (moved) Shell.MoveFinished(this);
+                return;
+            }
+            var (dx, dy) = (now.Value.X - start.X, now.Value.Y - start.Y);
+            if (dx == 0 && dy == 0) return;
+            moved = true;
+            Shell.Move(this, origin with { X = origin.X + dx, Y = origin.Y + dy });
+            if (Shell.Wobbly) _jelly.Push(now.Value.X - last.X, now.Value.Y - last.Y);
+            last = now.Value;
+        }
+        CompositionTarget.Rendering += Step;
+    }
+
     private static Bounds Apply(Drag kind, Bounds o, double dx, double dy)
     {
         if (kind == Drag.Move) return o with { X = o.X + dx, Y = o.Y + dy };

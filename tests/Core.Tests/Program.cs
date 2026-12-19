@@ -394,5 +394,37 @@ Check(SettingsCatalog.Search("tu dong khoi dong").Any(e => e.Page == SettingsPag
 Check(SettingsCatalog.Search("xyzxyz").Count == 0, "settings: no match");
 Check(SettingsCatalog.Shortcuts.Count >= 10 && SettingsCatalog.Shortcuts.All(s => s.Keys.Length > 0 && s.What.Length > 0) && SettingsCatalog.Shortcuts.Select(s => s.Keys).Distinct().Count() == SettingsCatalog.Shortcuts.Count, "settings: shortcut list is complete and unique");
 
+// Settings patch (the Settings page is HTML, so values arrive as untrusted JSON)
+static System.Text.Json.JsonElement J(string json) => System.Text.Json.JsonDocument.Parse(json).RootElement.Clone();
+var patched = new Settings();
+Check(SettingsPatch.Apply(patched, "wobbly", J("false")) == PatchResult.Applied && !patched.Wobbly, "patch: switch turned off");
+Check(SettingsPatch.Apply(patched, "dockAutoHide", J("false")) == PatchResult.Applied && !patched.DockAutoHide, "patch: dock mode");
+Check(SettingsPatch.Apply(patched, "suspendMinutes", J("15")) == PatchResult.Applied && patched.SuspendMinutes == 15, "patch: minutes");
+Check(SettingsPatch.Apply(patched, "wallpaperMinutes", J("0")) == PatchResult.Applied && patched.WallpaperMinutes == 0, "patch: zero minutes means off");
+Check(SettingsPatch.Apply(patched, "wobbly", J("\"yes\"")) == PatchResult.Invalid && SettingsPatch.Apply(patched, "wobbly", J("1")) == PatchResult.Invalid, "patch: a switch needs true or false");
+Check(SettingsPatch.Apply(patched, "suspendMinutes", J("-1")) == PatchResult.Invalid && SettingsPatch.Apply(patched, "suspendMinutes", J("99999")) == PatchResult.Invalid
+      && SettingsPatch.Apply(patched, "suspendMinutes", J("1.5")) == PatchResult.Invalid && SettingsPatch.Apply(patched, "suspendMinutes", J("true")) == PatchResult.Invalid
+      && patched.SuspendMinutes == 15, "patch: minutes out of range or not whole change nothing");
+var before = System.Text.Json.JsonSerializer.Serialize(patched);
+Check(SettingsPatch.Apply(patched, "apps", J("[]")) == PatchResult.Unknown && SettingsPatch.Apply(patched, "avatarFile", J("\"x\"")) == PatchResult.Unknown
+      && SettingsPatch.Apply(patched, "", J("true")) == PatchResult.Unknown && System.Text.Json.JsonSerializer.Serialize(patched) == before, "patch: keys that are not listed are refused");
+
+// Viewer: which files open inside web-untill, and byte ranges for seeking in video
+Check(ViewKinds.ByExtension(".PNG") == ViewKind.Image && ViewKinds.ByExtension(".mp4") == ViewKind.Video && ViewKinds.ByExtension(".flac") == ViewKind.Audio
+      && ViewKinds.ByExtension(".pdf") == ViewKind.Pdf && ViewKinds.ByExtension(".cs") == ViewKind.Text, "viewer: kinds by extension");
+Check(ViewKinds.ByExtension(".exe") == ViewKind.None && ViewKinds.ByExtension(".docx") == ViewKind.None && ViewKinds.ByExtension("") == ViewKind.None, "viewer: programs and Office files are not viewable");
+Check(ViewKinds.MimeOf(".html", ViewKind.Text).StartsWith("text/plain"), "viewer: html is served as plain text so it never runs");
+Check(ViewKinds.MimeOf(".svg", ViewKind.Image) == "image/svg+xml", "viewer: svg is an image");
+Check(ViewKinds.LooksLikeText("xin chào\nline"u8) && !ViewKinds.LooksLikeText(new byte[] { 0x4D, 0x5A, 0, 3 }) && ViewKinds.LooksLikeText(ReadOnlySpan<byte>.Empty), "viewer: text sniffing");
+Check(System.Text.Encoding.UTF8.GetString(ViewKinds.ToUtf8(new byte[] { 0xEF, 0xBB, 0xBF, 0x68, 0x69 })) == "hi", "viewer: UTF-8 mark removed");
+Check(System.Text.Encoding.UTF8.GetString(ViewKinds.ToUtf8(System.Text.Encoding.Unicode.GetPreamble().Concat(System.Text.Encoding.Unicode.GetBytes("Việt")).ToArray())) == "Việt", "viewer: UTF-16 converted");
+Check(System.Text.Encoding.UTF8.GetString(ViewKinds.ToUtf8(new byte[] { 0x61, 0xFF, 0x62 })) == "a\uFFFDb", "viewer: bad bytes do not break the page");
+Check(ByteRange.Parse("bytes=0-99", 1000, out _) == (0, 99) && ByteRange.Parse("bytes=500-", 1000, out _) == (500, 999)
+      && ByteRange.Parse("bytes=-100", 1000, out _) == (900, 999) && ByteRange.Parse("bytes=900-5000", 1000, out _) == (900, 999), "range: normal forms");
+Check(ByteRange.Parse(null, 1000, out _) is null && ByteRange.Parse("bytes=0-1,5-6", 1000, out _) is null && ByteRange.Parse("items=0-1", 1000, out _) is null
+      && ByteRange.Parse("bytes=9-3", 1000, out _) is null && ByteRange.Parse("bytes=x-y", 1000, out _) is null, "range: unusable headers mean the whole file");
+var pastEnd = ByteRange.Parse("bytes=1000-", 1000, out var beyond);
+Check(pastEnd is null && beyond && !ByteRange.Parse("bytes=0-1", 0, out var emptyBeyond).HasValue && !emptyBeyond, "range: beyond the end is refused");
+
 Console.WriteLine(failures == 0 ? "All tests passed" : $"{failures} test(s) failed");
 return failures == 0 ? 0 : 1;

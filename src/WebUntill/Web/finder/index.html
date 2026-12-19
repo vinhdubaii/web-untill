@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Finder</title>
+<link rel="stylesheet" href="../shared/base.css">
+<link rel="stylesheet" href="finder.css">
+</head>
+<body>
+<div class="win">
+  <aside class="side">
+    <div class="side-top" id="sideTop"></div>
+    <nav class="list" id="side" aria-label="Vị trí"></nav>
+  </aside>
+  <main class="main">
+    <header class="bar" id="bar">
+      <button id="back" class="tool" aria-label="Quay lại" title="Quay lại (Alt+←)" disabled>
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 8l5 5"/></svg>
+      </button>
+      <button id="forward" class="tool" aria-label="Tiến tới" title="Tiến tới (Alt+→)" disabled>
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 3 5 5-5 5"/></svg>
+      </button>
+      <h1 id="title">Finder</h1>
+      <button id="up" class="tool" aria-label="Lên một cấp" title="Lên một cấp (Alt+↑)" disabled>
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l5-5 5 5"/></svg>
+      </button>
+      <div class="seg" role="group" aria-label="Kiểu xem">
+        <button id="viewIcons" title="Dạng biểu tượng (Ctrl+1)" aria-label="Dạng biểu tượng">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><rect x="1.5" y="1.5" width="5" height="5" rx="1"/><rect x="9.5" y="1.5" width="5" height="5" rx="1"/><rect x="1.5" y="9.5" width="5" height="5" rx="1"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/></svg>
+        </button>
+        <button id="viewList" title="Dạng danh sách (Ctrl+2)" aria-label="Dạng danh sách">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><rect x="1.5" y="2.5" width="13" height="2" rx="1"/><rect x="1.5" y="7" width="13" height="2" rx="1"/><rect x="1.5" y="11.5" width="13" height="2" rx="1"/></svg>
+        </button>
+      </div>
+      <div class="search">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="6.8" cy="6.8" r="4.6"/><path d="M10.4 10.4 14 14"/></svg>
+        <input id="search" type="text" placeholder="Tìm kiếm" autocomplete="off" spellcheck="false" aria-label="Lọc theo tên">
+      </div>
+    </header>
+    <div class="cols" id="cols" hidden></div>
+    <div class="view" id="view" tabindex="0" aria-label="Danh sách tệp">
+      <div class="spacer" id="spacer"></div>
+      <div class="marquee" id="marquee" hidden></div>
+    </div>
+    <div class="empty" id="empty" hidden></div>
+    <footer class="foot">
+      <div class="crumbs" id="crumbs"></div>
+      <div class="status" id="status"></div>
+    </footer>
+  </main>
+</div>
+<div class="menu" id="menu" hidden role="menu"></div>
+<script src="../shared/bridge.js"></script>
+<script src="finder.js"></script>
+</body>
+</html>
