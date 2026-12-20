@@ -101,11 +101,6 @@ public sealed class Dock
         _glass.RelativeTransform = _glassMap;
         _background.Background = _glass;
         _layers.SizeChanged += (_, _) => AlignGlass();
-        Root.Loaded += (_, _) =>
-        {
-            if (Root.Parent is FrameworkElement host) host.SizeChanged += (_, _) => AlignGlass();
-            AlignGlass();
-        };
         _layers.Children.Add(_background);
         _layers.Children.Add(_items);
         Root = new Viewbox
@@ -117,6 +112,11 @@ public sealed class Dock
             VerticalAlignment = VerticalAlignment.Bottom,
             Margin = new Thickness(16, 0, 16, 8),
             RenderTransform = _slide,
+        };
+        Root.Loaded += (_, _) =>
+        {
+            if (Root.Parent is FrameworkElement host) host.SizeChanged += (_, _) => AlignGlass();
+            AlignGlass();
         };
         Root.PointerEntered += (_, _) => _watch.Start();
         Root.PointerMoved += OnPointerMoved;
