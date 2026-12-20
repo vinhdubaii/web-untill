@@ -25,8 +25,10 @@ public partial class App : Application
 
         // One shared, persistent web profile. Must be set before the first WebView2 is created;
         // the default location is next to the exe and would be lost on every update.
-        Environment.SetEnvironmentVariable(
-            "WEBVIEW2_USER_DATA_FOLDER", System.IO.Path.Combine(AppPaths.Data, "webview"));
+        var profile = System.IO.Path.Combine(AppPaths.Data, "webview");
+        Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", profile);
+        // Browser processes left over from a run that did not end cleanly would keep playing the old pages.
+        WebViewOrphans.Kill(profile);
 
         _window = new MainWindow();
         _window.Activate();

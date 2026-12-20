@@ -215,6 +215,8 @@ public sealed partial class MainWindow : Window, IShell
         Save();
         foreach (var window in _windows.Values) window.Shutdown();
         _windows.Clear();
+        // A page that will not let go must not keep the process (and its browser processes) alive.
+        _ = Task.Delay(2000).ContinueWith(_ => Environment.Exit(0), TaskScheduler.Default);
     }
 
     public void BringToFront()

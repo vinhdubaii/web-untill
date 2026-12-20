@@ -88,7 +88,11 @@ public sealed partial class WebWindow : DesktopWindow
         try
         {
             await _view.EnsureCoreWebView2Async();
-            if (_closed) return;
+            if (_closed)
+            {
+                WebViews.Teardown(_view); // closed while it was still starting: the browser exists now
+                return;
+            }
             var core = _view.CoreWebView2 ?? throw new InvalidOperationException("WebView2 did not start");
             Hook(core);
             if (url != null) core.Navigate(url);
@@ -315,7 +319,8 @@ public sealed partial class WebWindow : DesktopWindow
         _closed = true;
         ResetMotion();
         Snapshot = null;
-        _view.Close();
+        WebViews.Teardown(_view);
+        if (Chrome.Child is Grid body) body.Children.Remove(_view);
     }
 
     private static Button Tool(string glyph, string tip, Action run)

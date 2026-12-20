@@ -75,7 +75,11 @@ public abstract class HtmlWindow : DesktopWindow
         try
         {
             await _view.EnsureCoreWebView2Async();
-            if (_closed) return;
+            if (_closed)
+            {
+                WebViews.Teardown(_view); // closed while it was still starting: the browser exists now
+                return;
+            }
             var core = _view.CoreWebView2 ?? throw new InvalidOperationException("WebView2 did not start");
 
             var settings = core.Settings;
@@ -234,6 +238,6 @@ public abstract class HtmlWindow : DesktopWindow
         Bridge.Detach();
         ResetMotion();
         Snapshot = null;
-        _view.Close();
+        WebViews.Teardown(_view);
     }
 }
